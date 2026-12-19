@@ -1,0 +1,435 @@
+\cleardoublepage
+\chapter[Constraining at Inference-Time for Targeted Generation]{Constraining at Inference-Time\\for Targeted Generation\footnote{This work was done in collaboration with Valentin Minder, Aris Xanthos, Gabriel Luthier, Simon Mattei and Antonio Rodriguez, and published in \citet{popescu-belis-etal-2022-constrained}. I designed and implemented the first generation stage (combining a general neural LM with rules in order to constrain its generation to a desired form) and the module applying the rhyming scheme at the last stage of the process.}}
+\label{chapter:digital-lyric}
+
+This chapter describes a system for interactive poem generation, which combines neural language models (LMs) for poem generation with explicit constraints that can be set by users on form, topic, emotion, and rhyming scheme.  LMs cannot learn such constraints from the data, which is scarce with respect to their needs even for a well-resourced language such as French.  We propose a method to generate verses and stanzas by combining LMs with rule-based algorithms, and compare several approaches for adjusting the words of a poem to a desired combination of topics or emotions.  An approach to automatic rhyme setting using a phonetic dictionary is proposed as well.  Our system has been demonstrated at public events, and log analysis shows that users found it engaging.
+
+% ====================================================
+\section{Introduction}
+
+LMs, which are probability distributions over sequences of words or characters, have recently enabled the generation of fluent sentences and texts.  However, controlling such models in order to generate specific text structures remains difficult.
+We propose solutions for constrained language modeling with external features such as form, topics, emotions and rhymes, and integrate them into a system for interactive poem generation, which enables the joint writing of a poem by a human and a computer.
+This presents an additional difficulty: the lack of available data that has been annotated with a variety of these features, which places this work in a low-resource setting.
+Our \sys\ system\footnote{\sys\ stands for \textit{Création Poétique Assistée par Ordinateur}, i.e.\ computer assisted poetical creation in French.}
+leverages neural LMs to generate the initial draft of a poem in a form selected by the user, and then enters a cycle of joint human-computer co-editing, in which the user can set various parameters, according to which the computer modifies the current creation.  Manual editing is also possible at any stage.
+The \sys\ system has been demonstrated at a public exhibition and other events at our institutions.  The system runs autonomously on an small form factor PC with a 32'' touchscreen, with robust and explicit graphical interfaces.
+
+The goal of this chapter is to present the poem generation system and our approaches to constrain neural LMs according to different dimensions that characterize poetry. We discuss previous related work in Section~\ref{sec:digital-lyric-related-work} . We present a functional view of \sys\ in Section~\ref{sec:digital-lyric-overview}, along with the setting and hardware.  We introduce the third party software and the data used to build LMs in Section~\ref{sec:digital-lyric-lm-data}.  Our solutions for constrained text generation are presented in Section~\ref{sec:digital-lyric-solutions}, regarding the form of the poem (stanzas and lines), the adaptation of the poem to given topics or emotions, and the rhyming scheme. We present some sample outputs in Section~\ref{sec:digital-lyric-samples}. We present in Section~\ref{sec:digital-lyric-evaluation} several actions we took towards the evaluation of \sys.
+
+% ================================================
+\section{Related Work}
+\label{sec:digital-lyric-related-work}
+
+As we saw in Section~\ref{sec:sota-poetry-generation}, the challenges of training a LM for NLG in a low-resource setting are similar to those of low-resource NMT. Poetry generation is a specific area of NLG, where training data is scarce. We will now present some other studies related to our study in this current chapter and in Chapter~\ref{chapter:dl-endtoend}.
+
+\citet{hopkins-kiela-2017-automatically} train a large recurrent neural LM with LSTM units directly on the phonetic encoding of poems (1.5~MB of text from \url{https://www.sonnets.org}), and constrain the form with a finite state machine.  In their study, human judges were not able to distinguish machine-generated poems from human-authored ones. ``Deep-speare'' is a system for sonnet generation in Shakespearean style, which captures especially rhythm and rhyme, with a fixed form \citep{lau-etal-2018-deep}.  The model also uses a bidirectional RNN with LSTM units.  The results of evaluation by experts show that while constraints on form can be quite easily satisfied, readability and substance still hamper machine-generated poems.  More recently, \citet{wockener-etal-2021-end} used conditioned RNNs in a system that is able to learn stylistic features from the data, such as length and sentiment, although not rhymes.  Moreover, the authors show that models such as GPT-2 struggle with rhymes as well.
+
+For Chinese, one of the earliest poetry generation systems using RNNs was proposed by \citet{zhang-lapata-2014-chinese}, starting from user-provided keywords and generating a quatrain line-by-line, with a convolutional sentence model and pre-defined line lengths and tonal patterns.  Previously, as done e.g.\ by \citet{yan2013poet}, the numerous constraints of Chinese poetry were solved through numeric optimization algorithms. The task of poem generation can be additionally constrained: for instance, \citet{yang-etal-2019-generating} study the problem of generating a poem from prose, an approach that allows users to convey more precise meanings than when seeding the poem with keywords only. Using a variational encoder and adversarial training, the system designed by \citet{li-etal-2018-generating-classical} generates a Chinese poem given the title as a representation of its topic.  They evaluate their poems in terms of topic consistency, fluency, meaningfulness and ``poeticness.'' Additional constraints can be imposed: for instance, to generate an acrostic poem where the first letters of the lines spell a given word, \citet{agarwal-kann-2020-acrostic} use a left-to-right 3-layer RNN with LSTM units and a separate rhyming model.
+
+Turning now to interactive systems, ASPERA is an expert system for prose-to-poetry conversion in Spanish \citep{gervas-aspera-2001}.  The rule-based system gathers information from the user about the style and the content, and uses NLG techniques and an example-based approach to generate a poem, although collaborative creation does not seem to be possible.
+
+PoeTryMe is a rule-based interactive poem generation system initially designed for Portuguese and later extended to Spanish and English \citep{goncalo-poetryme-2012,GONCALOOLIVEIRA2019199}.  Developed over a long period of time, and also available through a web-based interface,\footnote{\url{https://poetryme.dei.uc.pt/} -- see also \texttt{@poetartificial} on Twitter.} the system leverages its grammatical and semantic knowledge to offer capabilities for word-level or line-level modifications in terms of number of syllables, ``surprise'' level, or keywords.  Although many default forms are possible, there are no direct ways to express topics or emotions, and the fluency in English appears to be limited by the smaller amount of knowledge available to the system.
+
+Poem Machine \citep{hamalainen-2018-poem,hamalainen2018harnessing} was developed for Finnish and was focused from the start on assisting primary school children in creating poetry as a follow up to previous experiments \citep{kantosalo2015interaction}.  To cope with the complex morphology of Finnish, the system uses finite state transducers and a semantic network.  Predefined forms and topics are proposed, and an assistance with rhythm is provided too.  Similar to what we observed when children used \sys, Poem Machine helps to teach the constraints of poetic forms and makes experiments with poem creation more entertaining for children.
+
+Hafez was one of the first systems to combine interaction with deep neural LMs \citep{ghazvininejad-etal-2016-generating,ghazvininejad-etal-2017-hafez}.  The system proceeds in the opposite order of \sys: it first asks the user for a number of parameters, including sample words, sentiment, and repetitiveness, then it formulates internally the constraints as a set of transducers, and uses a word-based RNN LM to generate a poem (a quatrain) satisfying these constraints.  User satisfaction was shown to increase when learning the initial parameters from previous interactions.  Our system makes a different use of the LM: we use a character-based LM which better captures the grammatical inflections of French regardless of the forms seen during training, and we use also LMs to replace mismatching words.  Moreover, \sys\ can be run with acceptable speed (less than 5 seconds) on a small computer witout a GPU, which makes our hardware easy to set~up.
+
+\citet{van-de-cruys-2019-la,van-de-cruys-2020-automatic} proposed a RNN encoder-decoder architecture with attention, with GRUs, for English and French poems.  The model is trained to generate a line of poetry given the preceding one, with a decoder part that models the new line in reverse order.  The advantage of starting from the last word, as for Hafez, is that it can be sampled with a probability distribution that incorporates rhyming constraints, using a rhyming dictionary similar to ours, with an additional bias to avoid repeating the consonant group preceding the final vowel [+ consonant]. In the experiments, the ABAB CDCD pattern is always used.  Human judges ranked a set of 40 generated poems almost as high as human ones on several parameters.  No scores are provided for rhyming alone, likely because it is nearly perfect given the architecture, but the rhyming component improved scores of `poeticness' and human-likeliness.
+
+PoeLM \citep{ormazabal-etal-2022-poelm} uses a decoder (GPT-style with 350M parameters) to learn rhythm and syllables from a large corpus of prose in Spanish and Basque.  Input text is segmented into phrases, and for each set of phrases of a sentence a set of tags is prepended to the sentence, e.g.\ \texttt{$<$LEN:11$><$END:ura$>$} for an 11-syllable phrase finishing with `-ura'.  PoeLM learns these control tags and can leverage them to generate lines of poetry of desired length and endings.  However, as the model does not learn rhyming rules (i.e.\ identity of syllables) but only identifies actual syllables, poem generation must start by specifying exactly the ending syllables of each line.  Evaluation is done by completing the initial line of human poems with PoeLM, and then asking human judges which version they prefer.
+
+ByGPT5 \citep{belouadi2022bygpt5} is a character-level Transformer-based decoder, with generation conditioned on rhyme, meter, and alliteration. The model is initialized on the decoder of ByT5 \citep{xue-etal-2022-byt5}, trained on large amounts of data, and then fine-tuned on a machine-labeled corpus of pseudo-quatrains in English and German, separately.  Meter and rhyme are evaluated with classifiers trained on labeled data.  Overall, according to automatic and human measures, ByGPT5 produces better results than ByT5 and subword-level models such as GPT-2 and mT5. 
+
+% ====================================================
+\section{Overview of the System}
+\label{sec:digital-lyric-overview}
+
+\subsection{Functional Description}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.9\textwidth]{images/digital-lyric/schema2.pdf} 
+\caption[Functional schema of the \sys\ system]{Functional schema of the \sys\ system.  The creation of a poem proceeds clockwise.  The quills in the white boxes indicate actions of the human user, and the cogwheels in the gray boxes indicate actions of the system's back-end.  Manual editing is possible at any stage. Figure reproduced from \citet{popescu-belis-etal-2022-constrained}.}
+\label{fig:digital-lyric-cpao-schema}
+\end{figure}
+
+\sys\ addresses the following research questions regarding text generation using LMs:
+\begin{enumerate}\setlength{\itemsep}{0cm}
+    \item While powerful LMs are now available for text completion tasks in well-resourced languages, how can a LM be trained to generate a specific text genre if resources are scarce?
+    \item How can constraints on form (lines and stanzas) be applied to the unstructured output of auto-regressive LMs?  For instance, given the relative scarcity of sonnets,
+    \footnote{A poem with two quatrains followed by two tercets.} 
+    hence the difficulty of learning such a form from data, how can it be imposed on LM-generated text?
+    \item How can the problem of cold start be addressed? I.e. text generation ex-nihilo, not text completion.
+    \item As poems convey topics and emotions, how can a human steer a LM to include one or more topics into a poem, without writing explicitly the beginning of the poem? 
+    \item How to design a system that can function autonomously for a long time in a public exhibition?
+\end{enumerate}
+
+The \sys\ system attempts to answer these questions, mostly through its poem generator presented in Section~\ref{sec:digital-lyric-solutions} below.  To understand the entire system, a functional description is shown in Figure~\ref{fig:digital-lyric-cpao-schema}.  The stages of the creation of a poem are the following ones:
+\begin{enumerate} \setlength{\itemsep}{0cm}
+    \item The user selects the intended form of the poem, among four predefined options: a quatrain (four lines), a sonnet, a haiku, or free form (3--5 lines of 32--52 characters).  Although the generator adapts to any number of stanzas and lines, we found it simpler for the user to choose among a small number of fixed options.
+    \item Using a general-domain LM trained on French poems, the system generates a first draft respecting the selected form (see Section~\ref{sec:digital-lyric-setting-form}).
+    \item The user can edit the poem using a keyboard, for instance to correct mistakes, improve readability, or express their own creativity.  Manual editing is possible after each of the system's contributions, as shown in the central box of Figure~\ref{fig:digital-lyric-cpao-schema}.  The editor is shown in the Appendix of the publication \citep{popescu-belis-etal-2022-constrained}.
+    \item The user can select one or more topics using sliders, from a list of five topics labeled as love, art, nature, spirituality or life-and-death.  The system then modifies the poem by adjusting some words to fit the desired topics (see Section~\ref{sec:digital-lyric-topics-emotions}).
+    \item Similarly, the user can select one or more emotions among happiness, sadness, or aversion.  The system then modifies the poem accordingly.
+    \item Finally, the user selects a rhyming scheme among three possibilities offered in the interface (e.g.\ AABB, ABBA, or ABAB for a quatrain), and the system changes line endings accordingly (see Section~\ref{sec:digital-lyric-rhymes}).  This is the last stage, and the delivery of the final poem depends on the technical setup which we now present.
+\end{enumerate}
+
+
+\subsection{Implementation and Public Displays}
+
+As the focus of this chapter is the poem generator and the constraints on LMs, we list here only briefly the main implementation decisions that make the demonstrator operational.  Currently, the generator and the GUI are in French, and are being ported to English.
+
+\begin{enumerate}\setlength{\itemsep}{0cm}
+    \item \sys\ is implemented in Python, and the GUI uses the Kivy framework.\footnote{\url{https://kivy.org/}}
+    \item The system runs autonomously on a small-form-factor PC with modest computational requirements.\footnote{A Dell Optiplex 7060 with an Intel Core i5 3~GHz processor, 8~GB RAM and 128~GB SSD.} Training of LMs is done separately on a workstation with two GPUs.\footnote{nVidia GeForce RTX 2080 Ti 11~GB.}
+    \item Users interact with \sys\ through a 32'' touchscreen, which is fixed on a stand together with the computer.  The system cannot be stopped as long as the physical keyboard and mouse are hidden.
+    \item The stages of each poem are logged into a JSON file for further analyses, but we do not record all interactions with the interface.
+    \item For users to keep a memory of their poems, solutions vary according to the presentation setting, but all the following solutions preserve the privacy of the users: 
+    \begin{itemize}
+        \item The poems can be automatically uploaded to a website, and when users conclude their creation, its URL and an access code for their specific poem are displayed.
+        \item In the exhibition mentioned below, each completed poem was printed on a large plotter, displayed as a work of art in the center of the room.\footnote{Designed by Nicolas Baldran and David Héritier from the Center for Future Publishing in Geneva, 
+        \url{https://www.centerforfuturepublishing.org}.} Users could select parameters of the fonts used for printing.
+        \item The poems can be printed on a regular printer, if available.
+        \item As suggested on the final screen, users can take a picture of their poem using their smartphones.
+    \end{itemize}
+\end{enumerate}
+
+The system has been shown at the following events:
+\begin{itemize} \setlength{\itemsep}{0cm}
+    \item The Digital Lyric exhibition in Morges, Switzerland, in spring 2020, which showcased art works and devices demonstrating novel relations between poetry and technology.\footnote{\label{note:digital-lyric-expo}The exhibition was held at the Château de Morges, from February 14 to May 10, 2020. Called \emph{Code/Poésie} in French, it was curated by Antonio Rodriguez (University of Lausanne) and Sarah Kenderdine (EPFL).  For more information, see \url{https://lyricalvalley.org/digital-lyric-exposition/}.}  Poems created by visitors were made available online.
+    \item Open doors of the HEIG-VD in November 2021 and 2022, where \sys\ was presented at two workshops to 10--13 years old visitors.
+    \item Internally, \sys\ is available to visitors of the Institute for ICT at HEIG-VD in its showroom.
+    \item As a demonstration system in the 13th Edition of Language Resources and Evaluation Conference (LREC) in June 2022.
+\end{itemize}
+
+% =============================================================
+
+\section{Language Models and Data}
+\label{sec:digital-lyric-lm-data}
+
+\subsection{Neural Language Models}
+
+LMs are the key technology that enables the generation of raw text, which our system transforms into poems based on the user's constraints.  For the initial generation, we selected character-level LMs in order to increase the variability of generated text, which potentially includes non-existing but plausible French words, but also to ensure better grammatical agreement in sentences, as not all word forms are seen during training.  
+This is in contrast with word-based LMs, which have a limited vocabulary, but also with subword based ones, for which it is not entirely clear how to set the vocabulary size (actually, the number of merge operations) when training data is rather limited (corpora of poems presented below).
+
+The LM toolkit we used for autoregressive (left-to-right) generation of the first draft of the poem is TextGenRNN,\footnote{\scalebox{.93}[1.0]{\url{https://github.com/minimaxir/textgenrnn}}} an open-source implementation by Max Woolf of a character-based LM using recurrent neural networks (RNNs) with attention.  Written in Python using TensorFlow, following an approach proposed by Andrej Karpathy,\footnote{\scalebox{.93}[1.0]{\url{https://github.com/karpathy/char-rnn}}} TextGenRNN uses LSTM layers according to the early principles of sequence modeling with RNNs \citep{sutskever2011generating,graves2013generating}.
+
+To generate text in a poetic style, we trained a LM on our entire collection of poems (14.45~MB of text, presented below) without additional data from prose.  Indeed, on the one hand, we observed that the text generated by this general model is nearly always grammatical without the need for more data, and on the other hand, it is not clear what prose genres are suitable to train a model that generates poetry.  We also trained topic-specific and emotion-specific models based on smaller datasets presented below.  The advantage of character-based RNNs over more recent Transformer-based decoders such as GPT-2 \citep{radford2019language} is the lower amount of training data needed to reach acceptable quality.
+
+For adjusting words to topics and emotions, the replacement of non-matching words is better achieved by taking into account the left and right contexts of these words, and not by left-to-right generation (as shown by the results in Section~\ref{sec:digital-lyric-evaluation}).  We experimented with a general LM for French, namely CamemBERT \citep{martin2019camembert},\footnote{CamemBERT-Base model from \url{https://huggingface.co/camembert-base/}.} which is an encoder model trained on a masked language modeling task with 138 GB of French text using the RoBERTa architecture \citep{liu2019roberta}\footnote{\url{https://huggingface.co/docs/transformers/model_doc/roberta}} itself an improvement of BERT \citep{devlin-etal-2019-bert}.  
+We adapted CamemBERT for 20 epochs to the topic-specific datasets presented below, following the documentation from HuggingFace\footnote{\url{https://huggingface.co/docs/transformers/model_doc/camembert}}.
+
+
+\subsection{Data Collection}
+\label{sec:digital-lyric-data}
+
+We obtained about 7.72 MB of French poems from \url{https://www.poesie-francaise.fr/}, with poems in the public domain, only used for training our LMs.  We gathered more than 5,000 poems, mostly from the 19$^\mathrm{th}$ century and before.  We obtained a similar amount of French poems (7.73 MB of text) from Project Gutenberg\footnote{\url{https://www.gutenberg.org/}} by downloading text-only versions of works by a set of authors who have mostly written poetry, again in the public domain (about 50 authors and 76 books).  The overlap between the two corpora is smaller than 4\%.  In order to train TextGenRNN with both datasets, we cleaned the texts by removing characters outside the ISO-8859-1 set, any material not part of the poems (such as Project Gutenberg metadata, titles, author names, etc.), and any blank lines, as we do not expect the LM to learn forms from the data.
+
+% see \cpao\data for actual sizes
+In addition, to train topic-specific and emotion-specific LMs, we gathered annotated corpora of poems.  We used topic and emotions labels from \url{https://www.poesie-francaise.fr/} -- assigned by the creators of the collection -- to obtain small datasets for five topics and three emotions, using a correspondence between these eight coarse-grained categories and the observed labels.\footnote{Annotating emotions in poems requires in reality a broader range of categories \citep{haider-etal-2020-po} but we were constrained here by the available labels.} 
+We augmented these datasets with a second collection of 19$^\mathrm{th}$ century French poems with labels, from the University of Lausanne.\footnote{A 1,001 poem collection put together by Mélina Marchetti under the supervision of Antonio Rodriguez for the Digital Lyric exhibition.}  The data sizes for each topic and emotion are the following ones:
+\begin{itemize} \setlength{\itemsep}{0cm}
+    \item Topics: \emph{amour} (love, 136,557 words, 776 KB of text), \emph{art} (97,522 words, 561 KB), \emph{nature} (130,923 words,  775 KB), \emph{spiritualité} (spirituality and religion, 95,169 words, 542 KB), \emph{vie et mort} (life and death, 153,554 words, 886 KB).
+    \item Emotions: \emph{joie} (joy, 41,126 words, 229 KB), \emph{tristesse} (sadness, 62,248 words, 352 KB), \emph{aversion} (hate, 44,004 words, 253 KB).
+\end{itemize}
+
+% Work done by Simon Mattei in his TB (2021)
+These datasets are too small for training or adapting topic- or emotion-specific LMs.  To augment them, we used them as training sets for classifiers, which we then applied to our entire collection of poems (15.45 MB).  The classifiers are word-based Naive Bayes models: 5-way for topics and 3-way for emotions.  Although they are quite imperfect, the benefits of larger data sets thus obtained exceed their drawbacks.  The augmented datasets have the following sizes in MB:
+\begin{itemize} \setlength{\itemsep}{0cm}
+    \item Topics: \emph{amour} (3.3), \emph{art} (1.0), \emph{nature} (2.0), \emph{spiritualité} (5.3), \emph{vie et mort} (5.8).
+    \item Emotions:\,\emph{joie}\,(4.3),\,\emph{tristesse}\,(8.2),\,\emph{aversion}\,(4.9).
+\end{itemize}
+
+% Simon's evaluations 
+The quality of topic-specific and emotion-specific corpus augmentation has been evaluated by holding out a small portion (10\%) of the training data (labeled poems) and testing classifiers on it.\footnote{The sizes of test sets are : \emph{amour} - 257, \emph{vie et mort} - 226, \emph{nature} - 206, \emph{art} - 133, \emph{spiritualité} - 132.}  We experimented with three different options: the type of model (naive Bayes, decision tree, or logistic regression), the representation of lexical features (Bernoulli, i.e. `present' vs.\ `absent', or multinomial, i.e.\ `number of occurrences'), and the chunks used for classification (fixed number of lines, whole stanzas, or whole poems). Since the emotion-specific sub-corpora are not divided in stanzas, we consider chunks of at least seven lines stopping at the first punctuation mark.
+Specifically, we obtain the following F1 scores: \emph{amour} - 0.45, \emph{vie et mort} - 0.36, \emph{nature} - 0.36, \emph{art} - 0.42, \emph{spiritualité} - 0.32, with a macro-average F1 score of 0.38.
+Overall, our experiments led us to select a naive Bayes classifier,
+%(confusion matrix presented in Table~\ref{tab:digital-lyric-classifier-topic-cmatrix}),
+with lexical features represented using the Bernoulli model, and splitting the data into stanzas.
+
+% \begin{table}[ht]
+% \centering
+% \begin{tabularx}{\columnwidth}{l|XXXXX}
+% \hline
+% & Love & Art & Nature & Spiri$\textrm{-}$ & Life\,\&\\
+% & & & & tuality & death\\
+% \hline
+% Love & 16.8 & 2.9 & 4.5 & 1.0 & 1.7\\
+% Art & 8.5 & 4.6 & 7.1 & 1.3 & 2.2\\
+% Nature & 8.2 & 2.8 & 8.6 & 0.8 & 1.2\\
+% Spirituality & 6.6 & 1.0 & 2.4 & 2.4 & 1.5\\
+% Life\,\&\,death & 7.4 & 1.4 & 2.3 & 0.8 & 1.9\\
+% \hline
+% \end{tabularx}
+% \caption[Confusion matrix of the topic classifier]{Confusion matrix of the topic classifier (in percentages; horizontally: reference topics; vertically: predicted topics).}
+% \label{tab:digital-lyric-classifier-topic-cmatrix}
+% \end{table}
+
+% ======================================================================
+% Here we start presenting our specific solutions for the 4 stages.
+
+\section{Constrained Autoregressive Generation of Poems}
+\label{sec:digital-lyric-solutions}
+
+\subsection{Setting the Poetic Form}
+\label{sec:digital-lyric-setting-form}
+
+In the first stage, the character-based TextGenRNN LM generates a poem with the form chosen by the user.  Any form can be generated, with any number of stanzas, lines per stanza, and lengths of lines, although in the current interface only four fixed possibilities are offered.  The following parameters have been set empirically.
+
+\subsubsection{Sampling Probability of the LM}
+
+The general LM is made of an input layer of 40 units, an embedding layer of 100 units, and two concatenated bidirectional LSTM layers of 256 units each (128 in each direction).  Attention is applied to the concatenation of the embedding layer and the two recurrent layers, and the softmax dense output layer has 89 units, which is the size of our character set $V$. This covers largely the French character set, with common punctuation signs. We use the default values on TextGenRNN, except for our use of bidirectional layers.
+
+Once trained, the general LM provides a probability distribution over the character vocabulary $V$, conditioned on context, i.e.\ on the $N = 40$ previous characters noted $c_{n-N+1}^{n-1}$, with $c_n$ being the character to generate.
+To sample character $c_n$ from $V$ using this distribution, we use the temperature parameter $t$ available in TextGenRNN, which we set to $t = 0.4$. Such a value augments the highest probability values in the distribution, and thus makes the model more ``prudent'' when sampling. Formally, we sample from $V$ with the distribution:
+\begin{equation} \label{eq:digital-lyric-sampling}
+P'(c_n) = \frac{P(c_n | c_{n-N+1}^{n-1})^{1/t}}{\sum \limits_{c \in V}P(c|c_{n-N+1}^{n-1})^{1/t}}
+\end{equation}
+where $P(c|c_{n-N+1}^{n-1})$ are the probabilities of the LM.  Furthermore, in our implementation, we consider a set $F$ of forbidden characters from $V$ that we disallow our system to generate at a given stage.  The use of $F$ will be explained below.
+
+Due to the lack of context, the initial parts of most generated sequences are often ungrammatical, contain numerous repeated words, and lack variety -- a phenomenon known as ``cold start''.  To address this, we generate four lines that are not shown to the user, and only start displaying the generated poem after them, i.e.\ after feeding the LM these four lines as initial context.
+
+\subsubsection{Adjusting the Length of Lines}
+
+The next goal is to control the length of the generated lines, in characters.  This can be set at any value, but in our implementation, we approximate the number of characters per syllable as 4 for French, and, for instance, for a 12-syllable line, we aim for 48 characters per line on average.
+We note that existing tools allow for labeling of French text into syllables effectively. For instance, \citet{beaudouin1996metrometer} is a rules- and dictionary-based tool that transcribes a French poem into phonemes, in order to then be split into syllables, with which they annotate 80k verses. We choose to approximate syllables with just the number of characters, based on considerations of simplicity, and after empirically observing satisfactory results with it. 
+
+For each line, we first generate 85\% of it, disallowing end-of-sentence punctuation to avoid sentence splits in the middle of the line.  Then, we set the minimum length of the remaining part of the line to 2 characters, and the maximum length to 1.8 times the remaining length.  For instance, for a line with 48 characters, we first generate 41 characters (85\% of 48), and then allow ending sequences between 2 and 13 characters (1.8 $\times$ 15\% of 48).
+
+The algorithm makes several attempts to generate a series of characters \emph{ending with a punctuation mark} within the desired character limit.  The attempts are made in the following order, and when one succeeds, the algorithm stops and appends the result to the initial part of the line.
+\begin{enumerate} \setlength{\itemsep}{0cm}
+    \item Generate a sequence until the maximal ending length is reached.
+    \item Retry, disallowing the first character of the previous try to encourage diversity.
+    \item Retry, relaxing the constraint on minimal length.
+    \item Retry, accepting whitespace as punctuation.
+    \item Retry, relaxing the constraint on maximal length.
+\end{enumerate}
+
+A newline character is appended to the finished line, and the line is appended to the context of the LM.  The generation of the next line thus also takes into account the newline character, which drives generation towards a sequence resembling a line start as learned during training.  Therefore, our lines are genuinely distinct poem lines, and not just sequences divided manually into lines. The result is post-processed as follows:
+
+\begin{enumerate} \setlength{\itemsep}{0cm}
+    \item Remove duplicate whitespaces.
+    \item Fix whitespaces before and after punctuation.
+    \item Uppercase line starts.
+    \item Delete 25\% of all punctuation marks at line ends, to avoid too many lines ending with punctuation.
+    \item Ensure stanzas end with hard punctuation.
+\end{enumerate}
+Although the creativity of a character-based LM sometimes leads to interesting new words, we decided that for a public exhibition it was preferable to spell check the output before display.  We use a French dictionary of 142,541 words\footnote{\url{http://www.lexique.org/}} \citep{New2004Lexique2} and replace unknown words with their closest correct match using Python's SequenceMatcher from the Difflib library.  We use NLTK\footnote{\url{https://www.nltk.org/}} for tokenization.
+
+% - - - - - - - - - - - - - - - - - - - - - - - - - -
+\subsection{Adjusting Poems to Topics and~Emotions}
+\label{sec:digital-lyric-topics-emotions}
+
+The next two stages enable the user to adjust the words of the poem towards one or more desired topics, and then emotions.  The principles and interfaces for topic and emotion adjustment are similar, and we present them together.  As stated in Section~\ref{sec:digital-lyric-overview}, when designing the \sys\ system, we settled on five topics (love, art, nature, spirituality, life-and-death) and three emotions (happiness, sadness, aversion) that appear frequently in poems.  The user selects the desired proportion of each topic in the poem (and then emotion) using the sliders of the interface.  The values for the $m$ topics (or emotions) are coded as a vector $\mathbf{w} = (w_1, \ldots, w_m)$ of $m$ weights between 0 and~1.
+
+Poem adjustment requires two operations: select the words to be replaced~(\ref{sec:digital-lyric-word-selection}), i.e.\ those that do not match well with the desired topics or emotions, and replace them with words that match better~(\ref{sec:digital-lyric-word-replacement}).  For each operation, topic- or emotion-specific LMs (Section~\ref{sec:digital-lyric-data}) provide an obvious solution: words that have higher perplexities for these LMs than for the general LM should be replaced with words generated using these specific LMs.  However, we propose for each operation an alternative solution, which human evaluators have found to perform better (as presented in Section~\ref{sec:digital-lyric-evaluation}).
+
+\subsubsection{Word Selection}
+\label{sec:digital-lyric-word-selection}
+
+% ARA/APB : In fact Simon used for the specific LMs larger values for the parameters of textgenrnn than Aris finally used... which may be problematic because on the contrary, there was less data.  Info in p.24 of his report.  In the end this baseline method appeared to perform less well, and was not finally used.
+
+Using topic- or emotion-specific LMs, the baseline criterion for word selection is the likelihood of each word according to these specific models: words with the lowest values are good candidates for replacement (e.g., ``happy'' would likely score low with the ``sadness'' LM).  
+In our implementation, we compute the difference between the weighted average (by $\mathbf{w}$) of the likelihoods given by the specific LMs and the likelihood of the general LM, then rank all words by decreasing values, and select about 8\% of the words that are at least 3 characters long.\footnote{As TextGenRNN is a character-based LM, the likelihood of a word is the average of the character probabilities.} 
+
+% From Aris, original text also at https://www.overleaf.com/project/61d5b3209f0cb34b43bfc3bc
+The second method for word selection uses \textit{independence quotients (IQs)} following the approach of \citet{egloff2018taking}. % ARA: IQ were not proposed by them, but in the chapter (https://serval.unil.ch/resource/serval:BIB_2C96D064DF5B.P001/REF.pdf) they don't explicitly say who proposed it.  Maybe related to Hellinger distance?
+The IQ value $Q_{ik}$ for word $i$ and category $k$ is the ratio of the observed count of word $i$ in poems belonging to category $k$ to its expected count assuming independence of words and categories.  Formally:
+\begin{equation} \label{eq:digital-lyric-iq}
+Q_{ik} = \frac{C_{ik} \cdot C_{\bullet\bullet}}{C_{i\bullet} \cdot C_{\bullet k}}
+\end{equation}
+where $C_{ik}$ is the count of word $i$ in the poems of category $k$ and the `$\bullet$' sign denotes summation over the corresponding index.  The IQ values are non-negative, smaller than 1 if word $i$ is under-represented in category $k$, greater than 1 if $i$ is over-represented in $k$, and 1 if the count of $i$ in $k$ equals its expected count assuming independence.  The IQ matrix $\mathbf{Q} = (Q_{ik})_{1 \leq i \leq n, 1 \leq k \leq m}$ for $n$ words and $m$ categories can be pre-computed.  
+
+The dot product $\mathbf{Q} \cdot \mathbf{w^T}$ represents the fitness values of all words given a choice of topics (or emotions), which shows how closely the profile of IQs of each word $i$ matches the used-defined weights $\mathbf{w}$ of the categories.  A fraction of the words with the lowest fitness are then replaced.
+
+We built the IQ matrices using labeled poems from \url{https://www.poesie-francaise.fr/} with a mapping of their labels into our five topics or three emotions.  We only considered nouns, verbs and adjectives as found by TreeTagger\footnote{\url{https://www.cis.lmu.de/~schmid/tools/TreeTagger/}} \citep{schmid1994treetagger} and we excluded stopwords\footnote{From the list available at \url{http://members.unine.ch/jacques.savoy/clef/frenchST.txt}.} and words appearing fewer than 5 times.  This resulted in 8,146 word types for topics and 2,621 for emotions in the respective IQ matrices.
+
+
+\subsubsection{Word Replacement}
+\label{sec:digital-lyric-word-replacement}
+
+We have tested two methods for generating word replacements: either with the character-level LM from TextGenRNN, trained from scratch with topic or emotion specific data, or with a word-level CamemBERT model fine-tuned using the topic or emotion specific data.  When several topics (or emotions) have non-zero weights in $\mathbf{w}$, we decide randomly which model to use to generate each character or word, based on probabilities derived from $\mathbf{w}$.
+
+As the first method uses a left-to-right RNN, only the left context of the word to be replaced can be considered.  The replacement is generated character by character, forbidding punctuation for the first three characters, then allowing it (including whitespace) and stopping when a punctuation mark is generated.  
+For the second method, once the specific CamemBERT model is drawn, we give it the left and right contexts of the word to replace and a mask token in the respective position, and we select randomly among the five words receiving the highest probabilities. % ARA: code in p.25 of rapport
+
+The $2 \times 2$ options for word selection (TextGenRNN vs.\ IQs) and replacement (TextGenRNN vs.\ CamemBERT) were evaluated by human judges, and results are summarized in Section~\ref{sec:digital-lyric-evaluation} below.
+
+% - - - - - - - - - - - -  - - - - - -
+\subsection{Setting the Rhyming Scheme}
+\label{sec:digital-lyric-rhymes}
+
+In the final stage, the user can select a rhyming scheme to apply, represented using letters, e.g., `AABB', `ABAB' or `ABBA' for a quatrain.  The system selects which line endings must be changed, retrieves a list of candidate words from a dictionary, scores them with the general LM and selects the highest-scoring one with the same POS tag as a replacement.  We use the same dictionary as in Section~\ref{sec:digital-lyric-setting-form}, as it includes the phonetic representation and POS tag of each word. 
+
+The main challenge is to exploit the phonetic forms of words to identify the rhymes, i.e.\ the ending sounds which must match across words.  We formulate the following stages using regular expressions: (1)~identify the final vowel of the word; (2)~extract either the following consonant, if any, or the immediately previous ones, if any; (3)~otherwise, extract the immediately previous vowels plus the previous consonant.  All the rhymes are two or three sounds long, as exemplified in Table~\ref{tab:digital-lyric-rhymes}.
+
+Although these rules produce imperfect rhymes, stricter ones were also tested, but they either did not find rhyming words, or found words that were too similar, e.g., singular vs.\ plural of the same words -- perhaps due to the reduced dictionary size (150k words). 
+
+\begin{table}[ht]
+\begin{center}
+\begin{tabular}{ll|ll}
+\hline
+Word & Rhyme & Word & Rhyme\\
+\hline
+endormant        & m@ & raisonnassent    & as \\
+chipez           & pe & perturbent       & yRb \\
+plaisantions     & tj§ & béatement        & m@ \\
+guet-apens       & p@ & soumettions      & tj§ \\
+brouillaient     & ujE & misait           & zE \\
+vallonnés        & ne & observées        & ve \\
+fumant           & m@ & pugilistes       & ist \\
+envole           & Ol & hydrophiles      & il \\
+\hline
+\end{tabular}
+\caption[Examples of extracted rhymes]{Examples of rhymes extracted from the phonetic representations of some words in the dictionary.}
+\label{tab:digital-lyric-rhymes}
+\end{center}
+\end{table}
+
+To apply a rhyming scheme to a poem, we keep the final word of a line if it is the first one in the rhyming scheme: e.g., with `ABBA', the first two lines are not changed. We also store their endings in order not to repeat them below. Then, for each line ending to change, we search for at most five candidate words that have the same rhymes, with priority to words that have the same POS tag as the word to be changed.  We score the candidates in context with the general LM, which is better than the specific ones, and choose the candidate with the highest score.  If the user edits the poem, the same process is run based on the edited version.  
+
+% ================================================
+
+\section{Sample Results}
+\label{sec:digital-lyric-samples}
+
+Three sample outputs of our system, respectively prompted internally with the strings ``\textit{Je rêve}'', ``\textit{Être distrait}'', and ``\textit{Ma tête dans les nuages}'' (I dream, being distracted, and my head in the clouds, in French), are provided hereafter to illustrate its results.  Put together, these outputs constitute CR-PO's participation to a poetry contest, on the same topic as the prompt strings.  To improve quality, the three outputs were selected from a total of six.
+In these cases, the prompts provide enough context and diverse starting points to continue generation without the problem of a cold start, so we provide the text as it is generated directly after each prompt.\\
+
+
+{\it Je rêve des couleurs de la forêt en silence.\\
+La terre s’accroche aux premiers pas de l'homme.\\
+Le soir, dans tout ce qu'il trouve dans ces tomes\\
+Sous les champs d'or de la fleur de la naissance !\\
+\\
+Être distrait pour la chair sourde de son âme\\
+L'espoir d'un chant sous le cinname~;\\
+La fille du ciel s'abat, le soir, le temps est éclatant,\\
+Et le printemps, et le soleil se clapotant\\
+Et ses doigts d'or s'en vont au fond du soir.\\
+
+Ma tête dans les nuages, les arbres noirs, en haut,\\
+Et\,les\,parfums\,pleurants\,s'en\,vont\,en\,lui\,rendant\,les\,cieux.\\
+Les fleurs de la saison descend de la terre,\\
+A l'entour des vagues du vent, les ombres de l'enfance.\\
+}
+
+
+% ================================================
+\section{Evaluation}
+\label{sec:digital-lyric-evaluation}
+
+We performed several experiments with human users of the \sys\ system.  First, we summarize an experiment comparing the $2 \times 2$ adjustment methods from Section~\ref{sec:digital-lyric-topics-emotions}.  Then, we present statistics from the two public events where \sys\ was used.
+
+\subsection{Results from A/B Testing}
+
+We tested all four combinations of word selection and replacement methods presented in Section~\ref{sec:digital-lyric-topics-emotions} with 15 automatically-generated poems presented to 13 users.  Each user saw the initial poem and had to compare two outputs of topic or emotion adaptation, differing on one of the two stages, either word selection or word replacement. Users were asked to choose the best of the two outputs, with ties allowed, on the dimensions of topic relevance and fluency, by answering the following questions:
+\begin{itemize} \setlength{\itemsep}{0cm}
+    \item Which output is closer to the indicated topic?
+    \item Which is the most understandable output, i.e.\ the one that makes the most sense in French?
+\end{itemize}
+
+We present the answers in Table~\ref{tab:digital-lyric-eval-topic-emotions}. The use of IQ values for word selection leads to poems that are clearly perceived as more topically-relevant than when using the LM probability difference.  These poems are also perceived as more fluent, although the difference is lower.  The smaller effect on fluency can be explained by the fact that the IQ score does not consider the context of words, which may lead to replace words that are particularly important for fluency.
+For word replacement, CamemBERT clearly outperforms TextGenRNN.  This can be explained by the larger amount of training data in comparison with the RNN character-level models, which were trained from scratch, and by the bidirectional nature of CamemBERT. 
+% ARA: then an obvious question is: why aren't we using pre-training also for the first and fourth stages?  Also, would CamemBERT be as good if we evaluated lexical diversity?  Being word-level, it may produce a less diverse range of words.
+As a result, we chose IQ as a criterion for word selection, and CamemBERT for word replacement. % APB: not quite true: CamemBERT was not available in Feb/March 2020, but only in Nov 2021.
+
+\begin{table}[ht]
+\begin{center}
+% \begin{tabularx}{\columnwidth}{l|X|X}
+\begin{tabular}{l|l|r|r}
+\hline
+Question & Answer & Topic & Fluency\\
+\hline
+% \textit{Word selection} & & \\
+\multirow{3}{1.75cm}{\textit{Word selection}} & TextGenRNN is better & 17.3 & 24.4\\
+& IQ values are better & \textbf{67.7} & \textbf{41.7}\\
+& The two are similar & 14.9 & 33.9\\
+\hline
+% \textit{Word replacement} & & \\
+\multirow{3}{2cm}{\textit{Word replacement}} & TextGenRNN is better & 14.3 & ~~3.1\\
+& CamemBERT is better & \textbf{68.3} & \textbf{79.2}\\
+& The two are similar & 17.5 & 17.7\\
+\hline
+% \end{tabularx}
+\end{tabular}
+\caption[Answers of human judges on word selection method]{Answers of human judges (\%) for each method of word selection and replacement.}
+\label{tab:digital-lyric-eval-topic-emotions}
+\end{center}
+\end{table}
+
+
+\subsection{Results from Use by the General Public}
+
+As stated at the end of Section~\ref{sec:digital-lyric-overview}, \sys\ was presented to the general public on two occasions, and is also available in the ICT Showroom at HEIG-VD.  Upon the first occasion, at the Digital Lyric exhibition (see footnote~\ref{note:digital-lyric-expo}), we collected about 100 poems in 13 days, before the exhibition was closed due to the Covid-19 pandemic.  The interactions with \sys\ were logged in a central database, which will be analyzed in the future, when more poems are collected. 
+
+\sys\ was presented at a workshop for young visitors, aged 10--13, at the HEIG-VD Open Doors in November 2021.  After a discussion about artificial creativity and an overview of \sys, each visitor could experience the co-creation of a poem.   We gathered 42 poems from 25 visitors, who all felt quite engaged by \sys\ and tried all its functions.  Table~\ref{tab:digital-lyric-jom-stats} shows the average number of interactions and calls to the editing window for each stage.  An average of 1.62 interactions at the first stage means that some users started over and asked for a new first draft, while 0.31 manual editing at this stage means that on average, 1 user out of 3 modified the first draft using the editor.  The topic and emotion adjustments were each tried once per poem, on average, with manual edits in 1/4--1/3 of the times.  Despite coming at the end, the automatic generation of rhyming schemes also raised interest from users.
+
+
+\begin{table}[ht] % Table from Gabriel.
+\begin{center}
+% \begin{tabularx}{\columnwidth}{l|X|X}
+\begin{tabular}{l|rr}
+\hline
+& AVG & STD\\
+\hline
+1. Generation of 1$^\mathrm{st}$ draft & 1.62 & 1.10\\ % APB: more than 1.0 means "start over"
+\hspace{.8em} Manual editing     & 0.31 & 0.47\\
+\hline
+2. Topic adjustment              & 1.05 & 1.23\\
+\hspace{.8em} Manual editing     & 0.36 & 0.48\\
+\hline
+3. Emotion adjustment            & 0.95 & 0.91\\ % APB: quite a lot have skipped this! no adaptation
+\hspace{.8em} Manual editing     & 0.26 & 0.45\\
+\hline
+4. Rhyming scheme                & 1.26 & 1.67\\
+\hspace{.8em} Manual editing     & 0.38 & 0.49\\
+\hline
+% \end{tabularx}
+\end{tabular}
+\caption[Average number of interactions with the \sys\ system]{Average number of interactions with the \sys\ system, for each stage, at the 2021 Open Doors of HEIG-VD (25 visitors, 42 poems).}
+\label{tab:digital-lyric-jom-stats}
+\end{center}
+\end{table}
+
+% Gabriel: JOM stats, full details here: https://1drv.ms/x/s!Ally37dBdMy7k8RHRmR5ZOQ4HewGzg?e=Xh2w0c
+% 42 poems created in total in one afternoon on two machines. +
+
+
+% ================================================
+
+\section{Conclusion}
+
+We presented \sys, a system for interactive poetry generation in French, putting forward solutions that combine neural LMs and rule-based constraints on form, topic, emotion, and rhyming scheme.  Together with the hardware and the graphical interfaces, we achieved a fully functional, robust system, which was left without supervision in a public exhibition.  The system also represents a platform which can be extended through future developments, such as porting it to English, improving the management of rhythm, and allowing users to provide seed words.  
+
+Overall, the main observation made when combining LMs and explicit constraints is that the poems generated by such an approach lack a high-level meaning conveyed by several lines or even stanzas, for instance as complex visual scenes or short narratives.  This is a shortcoming of most poem generation systems based on deep neural LMs, and only extremely large LMs such as GPT-3 seem to be able to overcome it for plain text.  Therefore, finding solutions that increase the coherence of texts generated by smaller LMs is a promising research question.
+
+% ================================================
+\section{Perspectives}
+
+The quality of our system could be improved by leveraging additional models, or by extending our system as a multilingual model: language models benefit from their representation of several languages, and the already existing poetic datasets in several languages allows for training such a model. Following this, a direct evaluation of the system should be performed, in terms of perplexity, lexical diversity, syntactic analysis, and other aspects of quality. % On the user experience side, various smaller improvements could be carried out, as well as opening the system to the public by making it web-based.
+
+
+% % ================================================
+% \section{Appendix}
+
+
+% \newpage
+% In addition, we provide in the two snapshots below two more examples of CR-PO's creations.
+
+% \begin{figure}[htbp] 
+% \begin{center}
+% % {\large \bf Appendix}\vspace{2em}
+% \fbox{\includegraphics[width=0.65\textwidth]{images/digital-lyric/cpao-editeur-1-rev.png}}
+% \caption[User interface for editing the poem]{User interface for editing the poem, with a keyboard displayed on the touch screen.  The instructions in French state: ``Please help me to correct the created poem.  You can also add a title.'' with buttons for validating or canceling edits. This snapshot is shown in reverse colors for readability.}
+% \label{fig:digital-lyric-editor}
+% \end{center}
+% \end{figure} 
+
+% \begin{figure}[htbp]
+% \begin{center}
+% \includegraphics[width=0.65\textwidth]{images/digital-lyric/cpao-example-1-reverse.png} 
+% \caption[User interface for selecting the proportions of topics]{User interface for selecting the proportions of topics to represent in the poem.  The instructions in French state: ``Select the topics that my AI will use to adapt your poem.'' and the five topics are, in order: `love', `art', `nature', `spirituality', and `life-and-death'.  This snapshot is shown in reverse colors for readability.}
+% \label{fig:digital-lyric-topic-interface}
+% \end{center}
+% \end{figure}

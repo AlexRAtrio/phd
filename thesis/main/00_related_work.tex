@@ -1,0 +1,355 @@
+\cleardoublepage
+\chapter{Background}
+\label{chapter:sota}
+
+% ARA: swap sections so they better represent the order of the thesis? For instance, topography of loss landscape right after machine learning, and then mt?
+% ARA: if change in order, change also intro and conclusion of chapter
+
+% - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+In this chapter we present background concepts that are relevant to this thesis, either from general machine learning or specifically from NMT. Section~\ref{sec:sota-ml-concepts} covers various general concepts from machine learning, from the theoretical aspects of regularization and generalization, to more applied ones such as techniques like dropout, or the function of the learning rate. In Section~\ref{sec:sota-concepts-nmt} we introduce concepts specific to NMT and Language Models, mainly techniques commonly used in a low-resource setting, relevant for Parts~\ref{part:multitasking} and~\ref{part:digital_lyric}. Section~\ref{sec:sota-loss-landscape} discusses theories regarding the parameter space, sometimes called the loss landscape, which we refer to in Part~\ref{part:loss_landscape}. In Section~\ref{sec:sota-regularization-effects} we discuss recent studies on the effects of regularization on NMT, which we also refer to in Part~\ref{part:loss_landscape}. Finally, in Section~\ref{sec:sota-poetry-generation} we cover related work on poetry generation, both constrained and unconstrained, relevant to Part~\ref{part:digital_lyric}.
+
+% ====================================================
+\section{Fundamentals of Machine Learning}
+\label{sec:sota-ml-concepts}
+
+In this section we present three core, theoretically important concepts on machine learning: regularization, capacity, and generalization.
+
+% - - - - - - - - - - - - - - - - - - - - - - - - - - -
+\subsection{Definitions of Regularization}
+\label{subsec:sota-ml-concepts-regularization}
+
+There is no single theoretical definition of regularization: \citet[page 224]{Goodfellow-et-al-2016} view it as a collection of methods ``intended to reduce generalization error but not training error.'' \citet[pages 57, 406]{geron2017hands-on} defines it as ``constraining'' to make a model simpler and reduce overfitting, thus improving generalization ability. \citet[page 89]{schmidhuber2015deep} simply refers to regularization as ``searching for solution-computing but simple, low-complexity'' models. Overall, regularization is commonly understood in terms of reducing overfitting, as well as reducing model complexity (Section~\ref{subsec:sota-ml-concepts-capacity}), improving generalization (Section~\ref{subsec:sota-ml-concepts-generalization}), (which is related to data diversity, see Section~\ref{subsec:sota-concepts-nmt-data-augmentation}).
+
+Recent NMT models are based on the Transformer~\citep{vaswani2017_attention}, a deep encoder-decoder neural network which is quite sensitive to the hyper-parameters governing regularization factors during training. In the absence of a general treatment of regularization factors, most studies combine them empirically and search only a very small part of the hyper-parameter space.
+
+\citet{peng-etal-2015-comparative} study regularization techniques independently as well as in combination, although without a common theoretical underpinning.  On two NLP tasks, they observe that using two factors -- namely, L2 norm of weights and embeddings, and dropout -- is better than using them independently. Moreover, when using both factors, if one is set to its optimal value obtained when used alone, the other one must be lowered, which means that the optimal values obtained individually are not optimal when used together.
+
+\citet{kukavcka2017regularization} provide a taxonomy of regularization factors, but continue to define them simply as techniques to improve generalization. Similarly, in their survey, \citet{moradi2020survey} consider as regularization any ``component of the learning process or prediction procedure that is added to alleviate data shortage,'' but do not provide a common measure of regularization or consider the combination of factors.
+
+% - - - - - - - - - - - - - - - - - - - - - - - - - - -
+\subsection{Capacity and Encoding Space}
+\label{subsec:sota-ml-concepts-capacity}
+
+Regularization is related to the complexity of a network: a generalizable model tends to be a large model with good regularization, instead of a more tight-fitting one \citep[page 225]{Goodfellow-et-al-2016}. Likewise, regarding overfitting, a classic consideration is that an over-capacity model (w.r.t.\ the complexity of the task) is more likely to overfit when not properly regularized \citep[page 110]{Goodfellow-et-al-2016}. A model with sub-optimal capacity will underfit, and as capacity is increased, assuming no additional constraints, training error will start to go down, but eventually generalization error will increase. Super-optimal capacity means the size of the gap between the training and test errors increases while decreasing training error, thus overfitting \citep[page 113]{Goodfellow-et-al-2016}.
+
+The complexity of a model can be presented as representational capacity when considering the family of functions ``the learning algorithm can choose from when varying the parameters in order to reduce a training objective", but since the final training function is likely not optimal, the network's effective capacity is smaller than its representational capacity \citep[111]{Goodfellow-et-al-2016}. Regularization, such as early stopping, can be considered as constraining the effective capacity of a model which has much larger representational capacity \citep[243]{Goodfellow-et-al-2016}.
+
+% - - - - - - - - - - - - - - - - - - - - - - - - - - -
+\subsection{Generalization}
+\label{subsec:sota-ml-concepts-generalization}
+
+Bias error is the measure of the expected deviation between the predictions of a model and the true value of the training function. Formally, the bias of a model $\hat{\theta}_m$ is
+$$ \text{bias}(\hat{\theta}_m) = \mathbb{E}(\hat{\theta}_m) - \theta,$$
+where $\theta$ is the true data-generating function \citep[Eq. 5.20]{Goodfellow-et-al-2016}.
+
+Variance error is the deviation that can be caused between different models depending on particular sampling of the training data \citep[page 127]{Goodfellow-et-al-2016}. \citet[page 196]{geron2017hands-on} defines generalization error as the sum of bias error, variance error, and noise or irreducible error. Bias error means the model likely underfits the training data, and excessive variance error makes the model overfit, with both of them limiting generalization capacity. Additionally, a model's complexity usually increases its variance and reduces its bias. Regularization, then, can also be understood as a trade-off between bias and variance \citep[page 225]{Goodfellow-et-al-2016}.
+
+% \citet{arpit2017closer} showed qualitative differences when training on a computer vision task in order to classify images between their real labels and randomly assigned labels. In particular, they observe that well-regularized models can perform worse on noisy datasets without diminishing their generalization abilities for real data.
+
+In order to diminish the generalization gap, \citet{lin2020extrapolation} proposed to use an efficient method known as extragradient \citep{korpelevich1976extragradient}, consisting of computing the gradient of a local extrapolated point in the parameter space for distributed training, which is different from the actual point from which the model will be updated, essentially performing a look ahead step. This results in a smoothing of the loss landscape, which stabilizes the trajectory of training over the loss landscape while avoiding sharp minima, that is, points in the parameter space where the loss changes suddenly in their immediate neighborhood (see Section~\ref{sec:sota-loss-landscape}).
+
+The connection between generalization and memorization is also related to the generalization gap. For instance, when training a network on a classification task with random labels, the model is able to learn the training set: \citet{zhang2021understanding} show that standard convolutional networks (CNNs) have the necessary effective capacity to memorize random labels.
+
+\citet{chatterjee2022generalization} study the following question: why are neural networks able to generalize when they have enough capacity to memorize the data? They hypothesize that this is related to the similarity between training examples. If learning different examples results in moving in different directions in the parameter space, learning an average of them will give more importance to shared directions among examples.  The more commonality there is for the gradient on each individual example, the larger the average gradient will be, and therefore the updates of the weights will be more significant as examples are more similar. In the opposite case, if a group of examples have no common direction in their gradients, training on their average will result in memorization.
+
+% Generalization is an open question in NLP, where it is receiving renewed attention, as shown by \citet{hupkes2022state}, who present a taxonomy for studying generalization in NLP after a large-scale literature review. They organize it along five axes, and it is planned to create an evaluation standard to organize research from the first workshop on generalization in NLP\footnote{\href{https://genbench.org/workshop/}{genbench.org/workshop}}.
+
+Over-parameterized networks, the standard in modern deep learning, are able to generalize well, despite a seeming unbalance between their bias and variance, and despite having the necessary capacity to memorize the training data. An explanation for this has been given in the form of ``deep double descent'' \citep{belkin2019reconciling}: as model capacity increases, the test error initially decreases, and then increases as the model overfits (as expected in a classical setting), but then starts to decrease again after a point of over-parameterization of the model.
+This point is called an interpolation threshold, i.e.\  a point in the representational capacity of a model where the model can memorize the training data. This point determines an over- or under-parameterized model, and the former can still generalize well, even though it could simply memorize the data. The authors observed this behavior on a variety of computer vision tasks, without experimenting with Transformer-based models.
+
+A similar behavior was observed by \citet{power2022grokking}, which the authors call ``grokking", where long after the model has overfit, test error is very high, and no changes in train or test error have occurred, test error suddenly decreases until achieving very high generalization scores.\footnote{``to grok" means to understand something extremely well.}
+They show that dataset size is a relevant factor to explain why over-parameterized networks are able to generalize well, specifically by observing that models require larger amounts of optimization to generalize when training on smaller datasets, past the point of overfitting.
+\citet{davies2023unifying} provide a potentially unifying treatment of grokking and deep double descent, although in other papers they are still treated as separate concepts, despite their relatedness in terms of generalization, capacity, and overfitting.
+
+In her recent thesis, \citet{Mahabadi-Thesis-2023} explores generalization for pre-trained language models when fine-tuned for specific NLP tasks, such as natural language understanding or entailment, although not MT. She proposes to remove biases from the training data by leveraging these biases with bias-only models, which can improve generalization of a base model. The bias-only models are used during the training of the base model to adjust the base model's loss by weighting down the biased samples and focusing training on harder examples, a kind of implicit scheduling \citep{karimi-mahabadi-etal-2020-end}.
+Additionally, she proposes to use regularization by compressing the encoder's sentence representation and deleting irrelevant features when fine-tuning on low-resource target tasks \citep{mahabadi2021variational}.
+She also uses multitasking to increase generalization abilities, in particular during the fine-tuning regime, by defining adapter hypernetworks that are shared across different tasks, trained to generate task and layer-specific adapter parameters \citep{karimi-mahabadi-etal-2021-parameter}.
+Although research on generalization for NLP is active, further research on generalization for MT on low-resource settings still needs to be done. % We can also note the sharing of research direction for furthering generalization in this work and ours both in the case of usage of regularization and multitasking.
+
+\citet{li2020train} showed that extremely over-parameterized models can be more computationally-efficient than smaller models, because they can  converge earlier. Additionally, vastly over-parameterized models are more robust to compression than smaller ones, so they recommend to prune the larger models to a smaller model instead of training a smaller model from scratch.
+
+Until now, we have shown how the relation between regularization, capacity, and generalization is not straightforward. Classical treatments like trade-off between bias and variance to explain overfitting or lack of generalization, for instance, are not sufficient in modern deep learning treatments. More recent approaches focus on characteristics of the data \citep{chatterjee2022generalization}, training time \citep{power2022grokking}, over-parameterization \citep{belkin2019reconciling,li2020train}, and recent interest specifically on NLP \citep{hupkes2022state,Mahabadi-Thesis-2023}.
+
+The amount of data available to train also is an important factor for determining generalization. \citet{bottou-bousquet-2011} propose a qualitative difference between small-scale and large-scale training, due to computational bottlenecks, where the latter depends on the properties of the training function, and the computational properties of the training algorithm (SGD, in their case). They also note that faster convergence is not necessarily desirable, since it may lead to overfitting.
+% 
+We continue our treatment of regularization, specifically for NMT, in Sections~\ref{sec:sota-loss-landscape} and ~\ref{sec:sota-regularization-effects}, where we focus on the shape of the parameter space and the impact of regularization factors, respectively.
+
+
+% ====================================================
+\section{Regularization Factors}
+\label{sec:sota-reg-factors}
+
+In this section we present four common factors in various applications of deep learning that affect regularization, which are also common in NMT: batch size, learning rate, dropout, and gradient clipping, to which we later refer in Section~\ref{sec:sota-regularization-effects} and the entire Part~\ref{part:loss_landscape}.
+ 
+% - - - - - - - - - - - - - - - - - - - - - - - - - - -
+\subsection{Batch Size in Minibatch Gradient Descent} 
+
+Optimizers for machine learning typically compute each weight update based on an expected value of the cost function, using only a subset of the terms of the full cost function. Instead of evaluating the model on every example in the dataset, these expectations are computed by randomly sampling a small number of examples, which are then averaged. Minibatch gradient descent (GD) uses more than one sample but not the whole training set, stochastic GD uses a single sample at a time, and deterministic (or batch) GD uses the entire training set, processed simultaneously in a single batch.
+
+The effects that batch learning can have on training are presented in Section~\ref{sec:sota-loss-landscape} through a theory on the shape of the parameter space, and in Section~\ref{sec:sota-regularization-effects} we explain its role as a regularization factor specifically regarding NMT. In the field of computer vision observations have been made on the effect of batch learning. For instance, 
+in a model trained for image classification on ImageNet \citet{goyal2018accurate}, large batch sizes cause a loss of accuracy in the trained model, although this can be addressed by linearly scaling the learning rate as a function of the minibatch size. Other adaptive strategies have been adopted, but by varying the batch size dynamically, instead of the learning rate \citep{devarakonda2017adabatch}. \citet{golmant2018computational} observed that across many tasks, domains, and architectures in computer vision, increasing the batch size beyond a certain point may not benefit the quality of the model. Increasing the batch size, in some occasions, does not result in less training time until convergence, and this batch size limit tends to be well below the standard capacity of common GPUs. Formal ways of optimizing batch size have also been proposed, for instance by measuring gradient noise \citep{mccandlish2018empirical,smith2018dont}.
+
+% - - - - - - - - - - - - - - - - - - - - - - - - - - -
+\subsection{Learning Rate}
+
+The learning rate is a positive scalar that controls how much the weights are updated. A commonly used dynamic learning schedule is `noam' \citep[Eq.~3]{vaswani2017_attention}.  During the initial steps, known as warmup, the learning rate increases linearly from zero, reaching its highest value at the last warmup step $w$. Afterwards, it decays proportionally to the inverse square root of the step number $s$. 
+At each step, this value is multiplied by a factor based on the output size of the embedding layer $d_{model}$ (512 in Transformer-Base). Moreover, in some frameworks such as OpenNMT-py, an additional scaling factor ($\mathit{sf}$) is included.
+The learning rate $\mathit{lr}$ at each step $s$ is defined as follows:
+\begin{equation}
+\label{eq:eamt-icon-lr}
+    \mathit{lr}(s) = \mathit{sf} \cdot d^{-0.5}_{model} \cdot \min \left(s^{-0.5},\ s \cdot w^{-1.5}\right)
+\end{equation}
+
+Many different constant and dynamic learning rates are used, sometimes with or without initial warmup steps. Some dynamic learning rates can be cyclical, instead of decaying, or adaptive. For instance, \citet{gunes2018online} propose a dynamically-updated learning rate that leverages the model's gradient for continuous updates. They show that their method reduces notably the importance of selecting an optimal initial learning rate. The learning rate is a regularization factor, because it can alter the optimization of the model during training, as we develop in Sections~\ref{sec:sota-loss-landscape} and~\ref{sec:sota-regularization-effects}.
+
+% interesting, but don't you have here other studies on LR ?  plus, Vaswani is not really on LR. % ARA: but it's the origin of the noam schedule
+% also, what can you say about LR as a regularization factor, how does it work? % ARA: I think it's better to here just point to the two main sections were we discuss it, which I'm adding now
+
+% - - - - - - - - - - - - - - - - - - - - - - - - - - -
+\subsection{Dropout}
+
+Dropout \citep{srivastava2014dropout} is a regularization factor consisting of a masking noise: a probability that a unit is turned off during training. It is usually applied on the output of each hidden layer, including the output of the attention layers, but not on the embedding layers, so no loss of input or output data occurs. This encourages each hidden unit to perform well regardless of other units, discouraging co-adaptation of units \citep[Chapter~7.12]{Goodfellow-et-al-2016}.
+
+Although dropout is usually applied randomly, Guided Dropout \citep{Keshari_Singh_Vatsa_2019} is a variation where individual units are dropped based on their importance. In particular, very active units are dropped more often, so that less active units are less likely to remain co-adapted. This importance value is a learned parameter, per-unit, based on comparing a unit with others from its own layer.
+
+R-Drop \citep{liang-2021-rdrop} is a training strategy to force the network's output to be more consistent when normal dropout is applied. This is achieved by introducing a regularization term to standard negative log-likelihood loss that measures the bidirectional Kullback-Leibler divergence between two different runs of the same input with dropout.
+
+AutoDropout \citep{pham2021autodropout} sets different adaptive dropout patterns per layer based on a trained controller model, which learns from the target model's validation performance.
+
+% - - - - - - - - - - - - - - - - - - - - - - - - - - -
+\subsection{Gradient Clipping}
+
+Gradient clipping \citep{mikolov2012thesis} consists of renormalizing the gradient $g$ to a threshold $v$ if the gradient exceeds the threshold.
+We consider it another factor for regularization, since limiting the norm of the gradient places a constraint on the effective capacity of the model. 
+The norm of the gradient is clipped so that if $||g||>v$, then $g \leftarrow gv / || g ||$ (same direction but bounded norm). Therefore, the smaller the value of $v$, the more aggressively the gradients are clipped \citep[Chapter~10.11.1]{Goodfellow-et-al-2016}. The larger the difference between gradient $g$ and threshold $v$, the more different the weight update is with the clipped gradients than it would be normally, and therefore less accurate to the training data of the step. 
+
+% ====================================================
+\section{Neural Machine Translation and Language Models}
+\label{sec:sota-concepts-nmt}
+
+In the previous section we introduced key concepts in machine learning, theoretically important for our research. In this section we present specific concepts on NLP directly tied to our research, in order to explain the main techniques used in low-resource NMT. First, we introduce the architecture used in most NMT and in this thesis, the Transformer, as well as the state of the art regarding Language Models, which we use in Part~\ref{part:digital_lyric} for text generation. Then, we describe the main techniques used specifically in low-resource NMT: data augmentation, transfer learning, and multitask training. 
+
+% - - - - - - - - - - - - - - - - - - - - - - - - - - -
+\subsection{Transformer Models}
+
+In the early years of NMT, Recurrent Neural Networks (RNNs) were the most common used architectures, although others like Convolutional Neural Networks (CNNs) were used as well. RNNs were used largely due to their ability to model long-term dependencies instead of more limited context windows. More specifically, Long Short-Term Memory networks (LSTMs) \citep{sutskever2014sequence} became popular, as well as Gated Recurrent Unit networks \citep{cho-etal-2014-properties}. A particularly significant improvement on long-term dependency modeling occurred with the introduction of attention \citep{bahdanau2015neural}.
+Although RNNs initially underperformed when trained with small amounts of data \citep{koehn-knowles-2017-six}, it has been shown that with careful tuning they can perform well in a low-resource setting \citep{sennrich-zhang-2019-revisiting}.
+
+The Transformer model \citep{vaswani2017_attention} shows that attention by itself is enough, without recurrence being necessary, in order to achieve state-of-the-art performance on translation. Transformer-based networks have became the norm in other areas of natural language processing. Long-term dependencies are also modeled better, since the Transformer does not process the input data sequentially, but as a whole, and instead introduces a positional embedding to represent sequential information, which avoids the vanishing gradient problem that plagued recurrent networks. 
+Transformer-based systems have been shown to be able to train with very small amounts of data, although careful hyper-parameter tuning is necessary \citep{araabi-monz-2020-optimizing}.
+Although variations of the original Transformer have been proposed, such as for tackling multiple or large documents, like Longformer \citep{beltagy2020longformer} or Hierarchical Transformer \citep{liu-lapata-2019-hierarchical}, the standard Transformer \citep{vaswani2017_attention} remains the most common architecture in use to date.
+
+Decoding is usually performed using beam search \citep{graves2012sequence, sutskever2014sequence}, where the predicted sentence is generated token-by-token, left-to-right, by maximizing the conditional probability while keeping a number of candidates at each step with the highest probability (this beam size is usually five). The final translation is the candidate (or beam) with the highest log-probability normalized by its size.
+
+% - - - - - - - - - - - - - - - - - - - - - - - - - - -
+\subsection{Language Models}
+\label{subsec:sota-concepts-nmt-lms}
+
+Any model that assigns or defines a probability over a sequence of tokens (like words) is a language model (\citealt[p.31]{Jurafsky:2009:SLP:1214993}; \citealt[p.456]{Goodfellow-et-al-2016}). Specifically, a neural language model is a neural network that learns an output probability distribution over a vocabulary from an input sequence of tokens.
+
+In recent years, a shift has occurred where extensive quantities of unlabeled data are now essential for effective training. This data is incorporated into the network through the utilization of simple tasks. Stand-alone language models can be useful, for instance as text generators, as shown in the Section~\ref{sec:sota-poetry-generation}. However, they can be useful also for various transfer learning approaches, in particular for initializing the weights of NMT systems.
+In Table~\ref{tab:sota-lms} we present a selection of recent LMs that are particularly relevant to this thesis, either due to their use for text generation in Part~\ref{part:digital_lyric}, or due to their multitask training being relevant to Part~\ref{part:multitasking}.
+
+\begin{table}[htpb!]
+    \centering
+    \small
+    \begin{tabular}{>{\normalsize}p{2cm}p{11.5cm}}
+        \toprule
+        \textbf{\normalsize{Model}} & \textbf{\normalsize{Description}} \\
+        \cmidrule(lr){1-1} \cmidrule(lr){2-2}
+        
+        BERT \newline \citep{devlin-etal-2019-bert} & BERT consists of an encoder-only Transformer trained on a primary masking task, where tokens of the input sequence are substituted by a [MASK] token (12\%) or replaced by another (1.5\%), and a secondary next-sentence prediction task. Some variations have also been introduced such as RoBERTa \citep{liu2019roberta}. \\
+
+        \cmidrule(lr){1-1} \cmidrule(lr){2-2}
+        
+        MASS \newline \citep{song2019mass} & MASS uses a sequence-to-sequence model to reconstruct masked input sequences, training both the encoder and decoder during pre-training, both of them being later successfully used when fine-tuning on downstream tasks. \\
+
+        \cmidrule(lr){1-1} \cmidrule(lr){2-2}
+        
+        GPT, GPT-2, GPT-3 \newline \citep{radford2018improving,radford2019language,brown2020language} & The models of the GPT family are decoder-only Transformers trained on a causal language modeling task (predicting the following token given a sequence), which means that the model does not take advantage of the bidirectionality of systems like BERT, but improves on standard left-to-right English text generation. The three GPT models largely consist of a similar training regime but increased amount of model parameters and training data. \\
+
+        \cmidrule(lr){1-1} \cmidrule(lr){2-2}
+        
+        Chat-GPT \newline by OpenAI\footnote{\href{https://chat.openai.com/}{chat.openai.com/}} & Chat-GPT is a chatbot application by OpenAI, released in late 2022, consisting of a language model (GPT-3) fine-tuned through reinforcement learning with human feedback on a downstream task. Chat-GPT has made an enormous impact in mainstream media, artistic environments, and even on more specialized research and technical areas, such as programming.\\
+
+        \cmidrule(lr){1-1} \cmidrule(lr){2-2}
+        
+        CTRL \newline \citep{Keskar2019CTRLAC} & CTRL introduces tags (control codes) in the training data that denote domains (such as Wikipedia, Books, Horror, etc.) and tasks (question and answering, translation) among others. CTRL is trained on English, German, French and Spanish, allowing for user prompts in either language, and with combinations at inference time between language prompts or control codes not seen in the training data (zero shot).  The authors also present a new sampling strategy to achieve near-greedy decoding, but without the known problem of repetitive output, by explicitly excluding from the probability calculation the scores from previously generated tokens. \\
+
+        \cmidrule(lr){1-1} \cmidrule(lr){2-2}
+        
+        XLM \newline \citep{Lample2019CrosslingualLM} & XLM introduces a parallel translation language modeling task, in which source and target were concatenated in the input, with both being masked, encouraging the model to learn an alignment between the source and target in order to help with the unmasking process.\\
+
+        \cmidrule(lr){1-1} \cmidrule(lr){2-2}
+        
+        BART \newline \citep{lewis-etal-2020-bart} & BART uses a standard encoder-decoder Transformer, expanding the token masking task to also sentence permutation, document rotation, token deletion, and text infilling, and removed the next-sentence prediction task from BERT. This was also extended to mBART, a massive multilingual system (25 languages) which included low-resource languages \citep{liu-etal-2020-multilingual-denoising}.\\
+
+        \cmidrule(lr){1-1} \cmidrule(lr){2-2}
+        
+        T5 \newline \citep{raffel2020exploring} & T5 uses a standard encoder-decoder Transformer, and extended the kinds of tasks used for pre-training to others that would otherwise require changes in the network's architecture, such as coreference resolution or sentiment analysis, by presenting them all as text-to-text tasks.\\
+
+    \bottomrule
+    \end{tabular}
+    \caption[Language Models]{A selection of LMs from recent years, relevant to this thesis.}
+    \label{tab:sota-lms}
+\end{table}
+
+
+% - - - - - - - - - - - - - - - - - - - - - - - - - - -
+\subsection{Tokenization}
+\label{subsec:sota-concepts-nmt-tokenization}
+
+Input sequences for NMT are not split into individual words before being fed into the neural system. This is done to avoid dealing with an excessively large vocabulary, as even a small corpus can contain tens of thousands of different word types. Splitting the sequences into words would lead to encountering out-of-vocabulary words more frequently. Instead, the standard method to address these issues is to tokenize the data into subwords: units of variable length, including entire words, fragments of words, and characters.
+Various algorithms have been used successfully, such as BPE \citep{sennrich-etal-2016-neural}, WordPiece \citep{wu2016google}, or Unigram \citep{kudo-richardson-2018-sentencepiece}.
+
+These methods all rely on a pre-tokenization step: the raw text is split into tokens (which usually are words, with possible exceptions like ``Mr.''), which is typically done with a rule-based model. Then, a subword vocabulary is assembled by combining individual characters from the raw text.
+Additionally, when using a subword vocabulary to tokenize raw text, removing some subword units has been shown to make the model representations more robust \citep{provilkov-etal-2020-bpe}, as well as serving as a form of data augmentation, by performing several rounds and then combining the results.
+
+SentencePiece \citep{kudo-richardson-2018-sentencepiece} is an exception since it forgoes pre-tokenization, which is useful for languages with no whitespaces, or when a trained pre-tokenizer is not available.
+Although other forms of subword tokenization have been studied, such as byte-based \citep{costa-jussa-etal-2017-byte}, character-based \citep{libovicky-etal-2022-dont}, or Huffman-coding-based \citep{wolleb2023assessing}, they are not as common as the above ones.
+
+Although Transformer-based architectures have also been adapted for tokenization into smaller units, such as bytes \citep{xue-etal-2022-byt5} or characters \citep{tay2021charformer}, the original Transformer with subword tokenization remains the state of the art.
+
+% - - - - - - - - - - - - - - - - - - - - - - - - - - -
+\subsection{Data Augmentation}
+\label{subsec:sota-concepts-nmt-data-augmentation}
+
+The addition of synthetic data and forms of data augmentation can also be considered a type of regularization \citep[page 253]{Goodfellow-et-al-2016}.
+
+\citet{khayrallah-koehn-2018-impact} compare how different artificial noises in the data degrade performance for NMT, with a recurrent neural network. They show that for some sources of noise, even a small amount of noise may significantly lower scores. This shows that the regularization benefits provided by noise in the data need to be carefully managed not to produce negative results.
+Paraphrasing can be used as a data augmentation technique with an authentic parallel corpus by simply training a source$\rightarrow$target system, and generating translations of the source side. These translations are paired with the authentic target to assemble a paraphrasing dataset. \citet{khayrallah-etal-2020-simulated} showed that this generation can be improved with respect to standard beam-search, greedy, or sampling decoding, by trying to approximate the full space of possible translations by sampling a paraphrase of the reference sentence from a paraphraser model and training the MT model to predict the paraphraser’s distribution over possible tokens.
+
+Back-translation is another form of data augmentation, particularly common in low-resource NMT. It consists in automatically translating monolingual data from the target language, in order to create a synthetic parallel corpus which can be used for training \citep{sennrich-etal-2016-improving}. \citet{edunov-etal-2018-understanding} showed that the benefits of back-translated data depend on the decoding algorithms used to generate it, and that beam search is not the best-performing option unless the amount of data to back-translate is small.
+This, however, can be mitigated by differentiating authentic and synthetic data with tags \citep{caswell-etal-2019-tagged}.  This process can also be performed iteratively, as shown by \citet{hoang-etal-2018-iterative}, with either the same model generating initial back-translated data, improving its performance, and re-generating the data, or by training a new model for each round of back-translation, which improves the quality of the synthetic data. Iterative back-translation for low-resource translation has been shown to offer diminishing returns after approximately two rounds \citep{haddow-etal-2022-survey}. 
+
+Morphology-based tasks, such as re-inflection after lemmatization,
+can also be used in addition to the translation task to improve performance on some languages \citep{dhar-etal-2022-evaluating}. A simple copying task may also be used as an auxiliary task, sometimes even achieving comparable results with back-translation, albeit at a much smaller expense \citep{burlot-yvon-2018-using}.
+
+% - - - - - - - - - - - - - - - - - - - - - - - - - - -
+\subsection{Transfer Learning for Low-Resource and Unsupervised NMT}
+\label{subsec:sota-concepts-nmt-transfer-learning}
+
+Transfer learning, as well as data augmentation, is a common technique in low-resource NMT. The lack of training data can be mitigated by leveraging models that were trained with more easily available data. This means training a model with data from a different domain than the target one, or, the case in this thesis, from other pairs of languages, and then fine-tuning (by using the already trained weights) into the target languages. More specifically,
+transfer learning consists in training a model on a high-resource pair (parent) that initializes a model trained on a lower-resource one (child). Initially, \citet{zoph-etal-2016-transfer} kept the same target language between parent and child. \citet{kocmi-bojar-2018-trivial}, however, showed that the identity or relatedness of the target languages is not essential, and that all of the weights of the child systems can be initialized with those of the parent model without changing the training routine.
+
+Models that have been trained without child-specific subword vocabulary can also be used for transfer learning. \citet{kocmi-bojar-2020-efficiently} showed that transforming the parent vocabulary into the child vocabulary can significantly improve training time when fine-tuning. This is done by keeping the shared tokens between the two vocabularies, and substituting the tokens in the parent vocabulary if they do not appear in the child vocabulary with the most common tokens in the child vocabulary.
+
+\citet{artetxe-etal-2020-cross} proposed that the learned weights from a parent model can be leveraged for fine-tuning by freezing them, and training the model on a child dataset (with the same masked language model objective) with a new embedding layer.
+
+More recently, \citet{gogoulou-etal-2022-cross} showed that a direct transfer where the entire model is fine-tuned on child data can still be successfully done even if no child vocabulary is present in pre-training, simply by switching the parent and child vocabularies in the model, under the assumption that the ordering by token frequency of both vocabularies will mean that the $i$th child token is initialized with the $i$th parent token, which may play a similar role.
+
+When large monolingual corpora are available, fully unsupervised NMT can be achieved by using masked language modeling, denoising, or translation language modeling \citep{lample2017unsupervised,lample-etal-2018-phrase,Lample2019CrosslingualLM}.  This results in cross-lingual language models \citep{Lample2019CrosslingualLM}, which can further be trained on back-translated data.  Such systems perform best when jointly trained on very large monolingual datasets and when a small amount of parallel data is available \citep{song2019mass,liu-etal-2020-multilingual-denoising}. 
+\citet{baziotis-etal-2021-exploring} compare various pre-training objectives for unsupervised translation: masking, shuffling, word-replacement based on context. In (semi-) supervised NMT, varying the pre-training objective leads to surprisingly small differences in the fine-tuned performance, unsupervised NMT is much more sensitive to it. When starting from pre-trained models the difference shrinks even further. In both cases, shuffle produces the worst results.
+
+% - - - - - - - - - - - - - - - - - - - - - - - - - - -
+\subsection{Multitasking, Adaptive Scheduling and Curriculum Learning}
+\label{subsec:sota-concepts-nmt-adaptive-cl}
+
+Multitasking \citep{Caruana1993MultitaskLA} on low-resource NMT consists in training on additional tasks, other than the target translation task. These additional tasks can use other kinds of data, such as monolingual data or parallel data between other languages. The training between the different additional tasks and the target translation task is performed by the same model, which distinguishes multitasking from transfer learning more generally.
+
+Multitasking can provide an improvement during training, because training in one of the auxiliary tasks may help with the main task, and these auxiliary tasks can provide regularization so that the model does not overfit to the main task.
+
+With a standard single-encoder and single-decoder Transformer-based model, it is possible to train on several tasks at the same time by tagging each of them with a unique tag, usually prepended to each sample. Alternatively, however, it may be beneficial to introduce them in the training regime following some schedule. Curriculum learning \citep{bengio_curriculum} is a type of schedule in which the order of tasks is determined based on their complexity.
+
+Multitasking has been proven to benefit many NLP tasks \citep{raffel2020exploring}. Similarly to data augmentation, multitasking can improve generalization by pooling the examples of several tasks. These examples can be seen as soft constraints imposed on the parameters \citep[page 258]{Goodfellow-et-al-2016}.
+
+Additional languages (multilinguality) can also serve as multitasking. A common approach for low-resource translation is to develop massive multilingual models, that translate many-to-many languages, leveraging better-resourced pairs. \citet{aharoni-etal-2019-massively} translate up to 100 languages with one model, and observe improvements in low-resource languages (see Section~\ref{sec:dyn-sota} for more recent work on multilingual and adaptive NMT.).
+
+In Section~\ref{sec:wmt21-sota} we present additional related work, specifically on multitask and adaptive NMT, and curriculum learning. In Section~\ref{sec:dyn-sota} we discuss relevant work, specifically on multilingual NMT.
+
+
+% ====================================================
+\section{Topography of the Weight Space}
+\label{sec:sota-loss-landscape}
+
+The generalization gap, defined as the difference between the training and the testing error (see Section~\ref{subsec:sota-ml-concepts-generalization}), has been explained using the shape of the loss landscape.  This shape (or topography) can be defined as the variation rate of the cost function around a given point of the parameter space.  For instance, smaller variations of the cost function imply a flatter landscape, and vice-versa.
+% 
+In this section we will review studies that argue that models that are optimized in flatter regions of the parameter space tend to generalize better. We will use this hypothesis to explain our results in Chapter~\ref{chapter:eamt-icon}, and we will further study it in Chapter~\ref{chapter:landscape}.
+More specifically, it is argued that less accurate gradients give models a higher probability of finding these flatter regions, because these regions require less precision to be described.
+
+Since regularization factors affect the accuracy of the gradient with respect to the model's training data, these factors may have an effect on the topography of the loss landscape of the trained model. For instance, \citet[Chapter~8.1.3]{Goodfellow-et-al-2016} explain that models trained with smaller batch sizes tend to optimize into low-precision regions because they use noisier gradient estimates than when training with larger batch sizes.
+
+If we want to train our models so that their weights are set in flat regions, we may think of two possible ways, which we will present in the following two subsections: the first option is to approach it indirectly, making use of theoretical considerations. For instance, if optimizing into flat regions requires less precision than optimizing into sharp points, a reduction of the gradient accuracy by lowering the batch size will increase the likelihood for the model's weights to set into flatter regions. Alternatively, we may approach it directly, by measuring during training the neighborhood around a point in the parameter space, computing its flatness, and updating the model accordingly. Since this direct approach would mean to evaluate an infinite amount of points in order to measure the flatness around a central point, this second approach must rely on some kind of estimation of the true parameter space.
+
+% - - - - - - - - - - - - - - - - - - - - - - - - - - -
+\subsection{Indirectly Training into Flat Regions}
+
+\citet{hochreiter1994simplifying} propose an algorithm (Flat Minimum Search) for training low-complexity networks to find flatter regions, which they define as a connected region where weights have small losses. Flat minima, then, would correspond to simple models and low expected overfitting. This approach means that models whose parameters are optimal within a flat region do generalize better because they are lower-complexity than models optimized around sharper regions \citep{schmidhuber2015deep}.
+
+\citet{keskar2016} study fully connected networks and CNNs on computer vision tasks. They show that training with small batch sizes tends to lead to systems that generalize better than when training with larger ones. They explain this by their more noisy gradient estimation, which makes them more likely to optimize into flatter regions of the parameter space.
+In order to simulate the parameter space they compare linear and curved path methods from \citet{goodfellow2014qualitatively}, consisting in evaluating the loss of a model $\hat{\theta}$ for various values of $\alpha$ between two true points $\theta_0$ and $\theta_1$ as: $\hat{\theta} = (1-\alpha)\theta_0 + \alpha \theta_1$. They then propose a measure for sharpness to approximate the sensitivity of the training function, by looking at the highest training loss in a small neighborhood around a point. They also show that small batch sizes allow for an exploration phase, where their sharpness and training loss are similar to those of larger batch sizes, but as training continues they guide optimization into flatter regions.
+
+Following the hypothesis that noisier gradients improve the chance of a model to optimize into flatter regions, which also affects computer vision tasks, \citet{smith2018bayesian} and \citet{smith2018dont} propose a gradient noise scale to measure how learning rate should be adjusted to the batch size, on image data.  They estimate the average gradient noise $g$ for each batch as $g = \epsilon \left(N/B - 1 \right) \approx \epsilon N/B $ where $\epsilon$ is the learning rate, $N$ the size of the training set, and $B$ the batch size, assuming that $N \gg B$. This shows that ``increasing the batch size and decaying the learning rate are quantitatively equivalent'' \citep[Sec.~1]{smith2018dont}.
+
+\citet{hoffer_trainlonger2017} explore the reason for better generalization when training with smaller batch sizes on computer vision with the same networks as \citet{keskar2016}. They show that during the warmup of the learning rate the amount of distance that weights move grows rapidly (logarithmically) with the number of updates, and explain the generalization gap by the difference between the number of steps that small and large batch sizes result in. They show that adapting the regime by modifying the learning rate may bridge the gap depending on the batch size. 
+
+\citet{Jastrzebski_widthminima} note that the proportionality of batch size and learning rate is crucial: higher ratios lead to flatter regions, which generalize better. This observation has been noted elsewhere too, although whether the relation between batch size and learning rate is linear, squared, or otherwise, has not been conclusively determined \citep{krizhevsky2014weird,hoffer_trainlonger2017,Popel_2018_tips}.
+
+Stochastic-Weight Averaging (SWA) \citep{izmailov2018averaging} consists in optimizing into flatter minima by averaging weights, which in practice supports the previously mentioned hypothesis of these points requiring less precision to optimize than sharper ones. This, together with a cyclical learning rate on computer vision tasks, allows for greater exploration of flatter basins. This has recently been successfully used also for knowledge distillation on pre-trained LMs \citep{lu-etal-2022-improving}.
+
+\citet{pmlr-v139-wortsman21a} outperform SWA by learning diverse, high-accuracy subspaces consisting of lines, curves, and simplexes, which are later ensembled. This diversity is achieved with the addition of a regularization term between subspaces, whose objective is to increase weight distance by keeping their cosine similarity at 0.
+
+% - - - - - - - - - - - - - - - - - - - - - - - - - - -
+\subsection{Directly Training into Flat Regions}
+
+\citet{li2018visualizing} propose a visualization of the weight space with CNNs on computer vision, and show that skip (residual) connections promote flat minimizers of the train and test loss functions. Additionally to the previously mentioned method of linear path, they propose a filter-wise normalization to mitigate the scale invariance problem between network weights.
+% 
+\citet{dinh2017sharp}, however, provide evidence against the flat minimizer hypothesis by showing that the weights that define a flat minimizer can be transformed to land in a sharp point, while still defining an equivalent model, i.e.\ a model such that it produces the same loss for each sample of the training set as the competing, flat-optimized model. They try three competing definitions of flatness and show that equivalent models corresponding to arbitrarily sharper minima can always be built.
+% 
+\citet{chaudhari2017entropysgd} add a regularization term to stochastic gradient descent in order to maximize an estimation of the depth and flatness of the neighborhood around a minimizer. This, however, has a noticeable computational cost, essentially creating a nested loop to compute the gradient of the local entropy for each true step.
+\citet{dziugaite2018entropy} verify that this method works works by optimizing the Bayesian prior, developing PAC-Bayes bounds for data-dependent priors obtained via some differentially private mechanism.
+% 
+\citet{sankar2021deeper} propose measuring the landscape per layer, to check how it correlates with the overall space, by computing each layer's Hessian, which they show to be similar to the entire network's Hessian. With this, they present a regularizer that mainly affects the middle layers, although yielding modest improvements.
+
+Sharpness-Aware Minimization (SAM) \citep{foret2020sharpness} introduces a measure of sharpness to the standard loss minimization, obtaining good results in computer vision tasks. This is done by computing at each step an adversarial loss of the model $\theta$ as $\hat{\epsilon}=\rho\frac{\nabla L(\theta)}{|| \nabla L(\theta) ||_{2}}$, where $\rho$ is a hyperparameter to measure the neighborhood radius. This adversarial loss is then added as a regularization term to the normal loss. SAM therefore requires two forward-backward passes per update, although the adversarial loss can be computed with micro-batches, noticeably reducing training time.
+\citet{du2022efficient} made SAM more efficient, reducing its overhead from twice the training time to only an additional 0.4, through an approximation of the sharpness measure by stochastically sampling a set of weights in each step, and using only a subset of data particularly sensitive to sharpness in order to minimize the SAM loss.
+% 
+Recently, an application of SAM to natural language has been made by \citet{bahri-etal-2022-sharpness}, on question-answering and language understanding, with particularly good improvements on low-resource settings, by fine-tuning T5 \citep{raffel2020exploring} and mT5 \citep{xue-etal-2021-mt5}, with only an additional 0.25 compute time. They note that the neighborhood radius value, $\rho$, requires careful tuning.
+% 
+\citet{kaddour2022fair} compare SWA and SAM on many tasks, in particular question-answering and natural language understanding. They show their key difference, SWA being implicitly biased towards flat minima, and SAM explicitly approximating it, resulted in SAM optimizing more on the limits of flatter regions, closer to sharper areas than SWA.
+% They hypothesize that SAM may smooth the loss surface only within a local basin, and not as easily exit it. Additionally, an averaging of SAM iterations in the style of SWA, biases its solution more towards the flatter side, potentially showing that implicitly looking for flatter regions may be better to optimize into these regions than explicitly measuring them, and often improving over SWA or SAM alone, although they observe minimal difference in the two NLP tasks: nonetheless, they note that SWA slightly underperforms SAM. On the NLP tasks they experiment exclusively with Transformer-based models (T5-based and RoBERTa), and so it cannot be distinguished between SWA and SAM in terms of their performance with different architectures; but on computer vision, where they also experiment with CNNs, they note that SAM works better on Transformers.
+
+% ARA: I put overall conclusion here
+As we can see, in recent years there has been ample research on the effects that the topography of the parameter space has on the generalization abilities of a model, and promising results have been obtained, both through indirect and direct means. However, only a small percentage of these studies have consisted of NLP tasks, and no direct study has been made in relation with NMT, let alone low-resource NMT.
+
+% ====================================================
+\section{Effects of Regularization in NMT}
+\label{sec:sota-regularization-effects}
+
+Empirical studies have been made regarding the use of regularization on low-resource NMT, which can be understood together under the flat minimizer hypothesis presented in Section~\ref{sec:sota-loss-landscape}. We now present the most relevant empirical studies on regularization factors specifically for NMT.
+
+\citet{Popel_2018_tips} report that BLEU scores increase with batch size in a Transformer-based NMT system, although with diminishing returns, and recommend setting a large batch size. They observe moderate changes across a large range of learning rates, and find thresholds beyond which training was much slower or diverged. They make similar observations for warmup steps, concluding that the search space for learning rate and warmup steps was wide. Their experiments are performed on large datasets, leaving their questions open for low-resource settings.
+
+\citet{sennrich-zhang-2019-revisiting} experimented with a recurrent neural network in a low-resource setting and found that smaller batch sizes were beneficial, along with other regularization factors. They experimented with two batch sizes of 4,000 and 1,000 tokens, and observed improvements with the latter of 0.30 and 0.04 BLEU points on data sets with 5k and 160k sentence pairs, respectively.  As the regularization factors were not disentangled, it is difficult to predict their individual influence.
+They applied learning rate changes together with additional forms of regularization, so it is not possible to judge the individual improvement provided by learning rate. Similarly, they also applied dropout at the same time as other factors, so it’s not known how much each improves performance. It is difficult to predict from these results what the optimal batch size is for Transformer-based NMT. 
+
+\citet{araabi-monz-2020-optimizing} conducted an empirical investigation, utilizing the Transformer model, to explore the effects of varying batch sizes and other hyperparameters on different subsets of a single dataset, similar to the study conducted by \citet{sennrich-zhang-2019-revisiting}. Their findings indicate that decreasing the default batch size of 4,096 did not yield any discernible benefits. However, when working with corpora consisting of 80k and 165k sentence pairs, they observed improved performance by increasing the batch size to 8,192 and 12,288, respectively.
+In order to explain their differences in results with respect to \citet{sennrich-zhang-2019-revisiting}, who observed benefits from reducing batch size even with comparable or larger training sets, they argue that Transformer models require larger batch sizes compared to recurrent networks. It is important to note, however, that a potential flaw in this comparison arises due to the grid search methodology employed. Specifically, \citet{araabi-monz-2020-optimizing} tested various batch sizes towards the end of their hyperparameter optimization process, by which point they had already introduced additional regularization to the model, primarily through increased word, activation, and layer dropouts, in contrast to \citet{sennrich-zhang-2019-revisiting}.
+Considering the possibility that smaller batch sizes yield improved generalization by introducing noise to the gradient, the absence of benefits observed in reducing batch size aligns with the aforementioned theory. Consequently, it becomes evident that the experimental schedule employed by \citet{araabi-monz-2020-optimizing} is inadequate for accurately assessing the impact of batch sizes on low-resource Neural Machine Translation (NMT). It can be argued that if the order of hyperparameter search were reversed, i.e., if batch size were explored earlier and subsequent regularization techniques were introduced later, the authors might have observed benefits in reducing batch size, followed by diminished benefits with the introduction of various dropout techniques. This rationale also elucidates why \citet{araabi-monz-2020-optimizing} did not observe any benefits in altering the learning rate or warmup steps, the final hyperparameters to be tested, considering the model was already subject to sufficient regularization.
+
+\citet{xu-etal-2020-dynamically} computed gradients while accumulating minibatches, and observed that increasing batch size stabilizes gradient direction up to a certain point, after which it starts to fluctuate.  Performing an update when the direction of the gradient starts to fluctuate allows them to dynamically adjust batch sizes while training.  In their experiments with large training sets (4.5M and 36M sentence pairs), their average batch size was around 26k on two GPUs, and never lower than 7k.  Their observations on the gradient direction as more minibatches are accumulated are consistent with the findings of \citet{Popel_2018_tips}, who see diminishing returns when increasing batch size.
+% \citet{miceli-barone-etal-2017-regularization} observed improvements when combining dropout with L2-norm during fine-tuning, and concluded that ``multiple regularizers outperform a single one.''
+
+Studies on the optimization and effects of regularization factors thus remain scarce. Many previous studies optimize parameters in sequence. While this strategy is certainly a faster approach to optimization, it does not shed full light on each factor in isolation, as we do below in Sections~\ref{sec:eamt-icon-batch-sizes} to~\ref{sec:eamt-icon-gradient-clipping}, or in combination, as we study in Sections~\ref{sec:eamt-icon-reg-mix} and~\ref{sec:eamt-icon-additional-corpora}.
+
+% ====================================================
+\section{Poetry Generation}
+\label{sec:sota-poetry-generation}
+
+Regularization is important for low-resource NMT, as we have shown. In other fields of NLP, such as Natural Language Generation (NLG), it can be also necessary, particularly when operating in a low-resource setting. NLG makes use of LMs, usually by sampling from the LM's output distribution, and feeding the context plus the newly generated token back to the model. State-of-the-art language models, however, as we have seen in Section~\ref{subsec:sota-concepts-nmt-lms}, are nearly universally trained with vast amounts of data. When much less data is available, for example due to a specific domain, LMs benefit from training in a more similar way to what we have shown for low-resource NMT, for instance by making use of multitasking or data augmentation techniques \citep{hangya-etal-2022-improving,popescu-belis2023gpoet}. In this section we will review some related work on one of these specific domains within NLG, poetry generation, an area which we will study in Part~\ref{part:digital_lyric}.
+
+Poetry generation is a specific task within the field of NLG, but also a topic of interest in the field of computational creativity \citep{mcgregor-etal-2016-process}. Before the advent of deep neural LMs, various combinations of rule-based approaches and n-gram LMs have been tried. For instance, in their broad discussion of computational creativity, \citet{mcgregor-etal-2016-process} define a poem generation model, which uses word vectors to infer semantic relations, followed by a phonological model, an n-gram LM, and a sentiment model.  Their basis for poem generation are topics from Switchboard conversations annotated with sentiment scores.
+
+Large neural LMs have brought high expectations regarding their capacities to generate structured texts such as poems, and clearly improved fluency for high-resource languages.  Poem generation with GPT-2 \citep{radford2019language} was discussed, for instance, by \citet{gwern} in a blog entry shortly after the model was made available.  More recently, ChatGPT has tremendously improved the quality and relevance of generated text.  However, anecdotal evidence shows that it cannot reliably generate a given rhyming pattern. Deep neural networks have been used several times for poem generation, mostly in English or in Chinese (see Section~\ref{sec:digital-lyric-related-work}).
+The main challenge is to learn and use the constraints of poetic style from the data, and most studies focus on rhythm and rhymes. Additionally, the lack of training data due to the specificity of the domain poses serious problems to the training of LMs for poetry generation.
+
+% ====================================================
+% \begin{center}
+    % * * * 
+% \end{center}
+
+\section{Conclusion}
+\label{sec:sota-conclusion}
+
+In this chapter we have presented background for our thesis, both theoretical and applied. We have introduced general concepts from machine learning, as well as more specific concepts regarding regularization factors and NMT, which will be relevant for Parts~\ref{part:loss_landscape} and ~\ref{part:multitasking}. We have also presented the state of the art regarding LMs, which will be relevant for Part~\ref{part:digital_lyric}, on poetry generation. Similarly, we have provided background for a treatment of multitasking and scheduling, specific to Part~\ref{part:multitasking}, as well as a treatment of the theory of the flat minima and the effects of regularization on NMT, with a specific focus on low-resource NMT, which will be addressed in Part~\ref{part:loss_landscape}. Finally, we have introduced a specific area of NLG, poetry generation, which we address in Part~\ref{part:digital_lyric}. We will now present our work on the effect of regularization factors on low-resource NMT, explaining the empirical results under the theoretical umbrella of the flat minima hypothesis. 

@@ -1,0 +1,7 @@
+\cleardoublepage
+\thispagestyle{empty}
+\phantomsection
+\addcontentsline{toc}{chapter}{Curriculum Vitae}
+\ifpdf
+\IfFileExists{tail/CV.pdf}{\includepdf[pagecommand=\thispagestyle{addpagenumbersforpdfimports},pages=-]{tail/CV.pdf}}{}
+\fi

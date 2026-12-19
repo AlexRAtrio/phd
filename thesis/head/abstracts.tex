@@ -1,0 +1,122 @@
+%\begingroup
+%\let\cleardoublepage\clearpage
+
+\setlength{\parskip}{1em}
+
+% English abstract
+\cleardoublepage
+\chapter*{Abstract}
+\markboth{Abstract}{Abstract}
+% \addcontentsline{toc}{chapter}{Abstract (English/Français)} % adds an entry to the table of contents
+\addcontentsline{toc}{chapter}{Abstract} % adds an entry to the table of contents
+% - - - - - - - - - - - - - - - - - - - - - - - - - - -
+% short abstract version %
+% - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+% We pose the following question and divide our study of it in three parts:
+% how can we increase the robustness (i.e.\ generalization capabilities) of encoder-decoder models when trained in a low-resource setting for natural language processing tasks? 
+% i) By optimizing weights into flatter regions of the loss landscape; 
+% by using auxiliary or synthetic data
+% for machine translation (ii);
+% or text generation (iii).
+
+% - - - - - - - - - - - - - - - - - - - - - - - - - - -
+% medium abstract version %
+% - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+% How can we increase the robustness of encoder-decoder models when we train trained in a low-resource setting for machine translation and text generation?
+% In this context, we consider the robustness of our model to be its generalization capabilities, that is, how well it performs on unseen test data.
+% We divide our answer to this question in three parts:
+% i) By optimizing the models' weights into flatter regions of the loss landscape, which produces a training function more likely to still perform well even when the best testing functions have a more different shape;
+% ii) using auxiliary and synthetic data for machine translation, which also serves a regularization function, particularly in a low-resource setting;
+% iii) using synthetic data for text generation, specifically, poetry generation.
+
+% - - - - - - - - - - - - - - - - - - - - - - - - - - -
+% (too long) long abstract version %
+% - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+% Neural machine translation (MT) and text generation systems have recently reached extremely high levels of quality. However, both areas share a problem: in order to reach these levels, they require massive amounts of training data. When this is not present, they lack generalization abilities. This is the main problem we address in our thesis: how can we increase the generalization abilities of encoder-decoder (or sequence-to-sequence) models when they are trained in low-resource settings? We propose various regularization techniques to address this problem.
+% % - - 
+% In Part I of the thesis we study the impact of training the weights of a model so that they set in flatter regions of the parameter space, by indirectly guiding them with a more regularized training regime than would be normal in medium- or high-resource settings. We pursue an empirical approach to this.
+% Firstly, without directly measuring the landscape of the loss function in the parameter space, we show that in low-resource settings NMT systems benefit from more aggressive regularization, which can be achieved by modifying several \hp, and show that a combination of these factors improves scores more than any single factor. Our explanation is that a less precise optimizer -- due to increased regularization -- is more likely to fall into flatter regions of the loss landscape, leading to more robust systems. We test this hypothesis on a series of five low-resource datasets and observe a consistent improvement of translation quality of 3--6 BLEU points.
+% Secondly, we propose a cost-effective method to directly measure the flatness of the neighborhood of a point in the parameter space (a model checkpoint) using random perturbations and linear interpolation.
+% Thirdly, we propose a method to directly train a system into flatter regions by looking ahead for variations of the loss function before performing gradient descent.
+% % - - 
+% In Part II we show that the use of auxiliary and synthetic data for neural MT, which is another way to perform regularization, 
+% also improves quality in low-resource settings. Firstly, we simplify a state-of-the-art complex pipeline for low-resource translation with no loss in performance.
+% Secondly, we propose a fixed-schedule multitask training regime, with improvements of 1--3 BLEU points. As auxiliary tasks we use translation language modeling, masking, and two document-level tasks.
+% Thirdly, we demonstrate the design of a novel self-paced learning algorithm that balances languages on a multilingual many-to-one regime, by measuring model weight variation throughout training.
+% % - - 
+% In Part III we present an approach to text generation for a low-resource domain, poetry. 
+% Firstly, as part of a larger project, we train a LM and design a rule-based algorithm that generates various structures and rhymes based on user's specifications.
+% Secondly, we show that synthetic poetry generated by this system helps to fine-tune a LM so that it learns to generate appropriate poems without rule-based constraints.  In other words, the use of synthetic data helps to  generalize a LM trained on a small in-domain data set.
+% % - - 
+% In the Appendix we experiment with small-scale multilingual MT systems, and show that training to decode several languages is beneficial in comparison to highly optimized unidirectional systems.
+% % - - 
+% Overall, this thesis offers a unified perspective that improves our understanding of regularization techniques in the shape of hyper-parameter tuning, loss flatness measuring, multitasking, and usage of auxiliary data.  The thesis also shows that these are effective and efficient strategies for improving low-resource neural machine translation and text generation.
+
+% - - - - - - - - - - - - - - - - - - - - - - - - - - -
+% long abstract version % REGULARIZATION TECHNIQUES FOR LOW-RESOURCE MACHINE TRANSLATION %
+% (max. 3,499 characters including spaces) -  currently 3473
+
+Neural machine translation (MT) and text generation have recently reached very high levels of quality. However, both areas share a problem: in order to reach these levels, they require massive amounts of data. When this is not present, they lack generalization abilities. This is the main problem we address in our thesis: how can we increase the generalization abilities of these models when they are trained in low-resource settings? We propose various regularization techniques to address this problem.
+
+In Part I of the thesis we study the impact of training the weights of a model so that they set in flatter regions of the parameter space, by indirectly guiding them with a more regularized training regime than would be normal in better-resourced settings. We pursue an empirical approach to this.
+Firstly, without directly measuring the landscape of the loss function in the parameter space, we show that in low-resource settings NMT systems benefit from more aggressive regularization, which can be achieved by modifying several hyper-parameters, and show that a combination of these factors improves scores more than any single factor. Our explanation is that a less precise optimizer -- due to increased regularization -- is more likely to fall into flatter regions of the loss landscape, leading to more robust systems. We test this hypothesis on a series of low-resource datasets and observe an improvement of quality of 3--6 BLEU points.
+Secondly, we propose a cost-effective method to directly estimate the flatness of the neighborhood of a point in the parameter space (a model checkpoint) using random perturbations and interpolation. We propose several metrics and compare them.
+Thirdly, we propose a method to directly train a system into flatter regions by looking ahead for variations of the loss function before performing gradient descent.
+
+In Part II we show that the use of auxiliary and synthetic data for neural MT, which is another way to perform regularization, 
+also improves quality in low-resource settings. Firstly, we simplify a state-of-the-art complex pipeline for low-resource translation with no loss in performance.
+Secondly, we propose a fixed-schedule multitask training regime, with improvements of 1--3 BLEU points.
+Thirdly, we demonstrate the design of a novel self-paced learning algorithm that balances languages on a multilingual many-to-one regime, by measuring model weight variation throughout training.
+Fourthly, we show that many-to-many systems improve over well-optimized unidirectional systems.
+
+In Part III we present an approach to text generation for a low-resource domain, poetry. 
+Firstly, we train a LM and design a rule-based algorithm that generates various structures and rhymes based on user's specifications.
+Secondly, we show that synthetic poetry generated by this system helps to fine-tune a LM so that it learns to generate appropriate poems without rule-based constraints.  In other words, the use of synthetic data helps to  generalize a LM trained on a small in-domain data set.
+
+Overall, this thesis offers a unified perspective that improves our understanding of the following regularization techniques: hyper-parameter tuning, loss flatness measuring, multitasking, and usage of auxiliary data.  The thesis also shows that these are effective and efficient strategies for improving low-resource neural machine translation and text generation.
+
+
+\textbf{Keywords: machine translation, text generation, low-resource training, regularization, machine learning.}
+
+
+% - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+% French abstract
+\begin{otherlanguage}{french}
+\cleardoublepage
+\chapter*{Résumé}
+\markboth{Résumé}{Résumé}
+\setlength{\leftskip}{1cm}
+
+
+La traduction automatique neuronale (TA) et la génération de texte ont récemment atteint des niveaux de qualité très élevés. Cependant, les deux domaines partagent un même problème~: pour atteindre ces niveaux, les modèles ont besoin de très grandes quantités de données. Lorsque de telles quantités ne sont pas disponibles, les capacités de généralisation des modèles sont très réduites.  Le principal problème que nous abordons dans notre thèse est donc le suivant~: comment augmenter les capacités de généralisation de ces modèles lorsqu’ils sont entraînés avec peu de ressources~? Nous proposons diverses techniques de régularisation pour résoudre ce problème.
+
+Dans la première partie de la thèse, nous étudions l'entraînement des modèles de TA afin que leurs poids se situent dans des régions plus plates de l'espace des paramètres.  Nous guidons indirectement les modèles avec un régime d'entraînement plus régularisé que lorsque de grands volumes de données sont disponibles. Nous poursuivons l'approche empirique suivante.
+Premièrement, sans observer directement l'aspect de la fonction de coût dans l'espace des paramètres, nous montrons que lorsque peu de données sont disponibles, les systèmes bénéficient d'une régularisation plus agressive, qui peut être obtenue en modifiant plusieurs hyperparamètres.  De plus, une combinaison de ces paramètres améliore les scores plus que n’importe quel facteur utilisé seul. Notre explication est qu’un optimiseur moins précis -– en raison d’une régularisation accrue -– est plus susceptible de tomber dans des régions plus plates de la fonction de coût, conduisant à des systèmes plus robustes. Nous testons cette hypothèse sur diverses données de volume réduit observons une amélioration entre 3 et 6 points BLEU.
+Deuxièmement, nous proposons une méthode pour estimer directement la planéité du voisinage d'un point dans l'espace des paramètres (un état du modèle) en utilisant des perturbations aléatoires et l'interpolation. Nous proposons plusieurs métriques et les comparons.
+Troisièmement, nous proposons une méthode pour entraîner directement un système dans des régions plus plates en anticipant les variations de la fonction de coût avant d'effectuer une descente de gradient.
+
+Dans la deuxième partie de la thèse, nous montrons que l'utilisation de données auxiliaires et synthétiques pour la TA neuronale, qui est un autre moyen d'effectuer une régularisation, améliore également la qualité lorsque peu de données sont disponibles. Premièrement, nous simplifions sans perte de performances une chaîne de traitement récente pour la TA.
+Deuxièmement, nous proposons un régime d'entraînement multitâche à programme fixe, avec des améliorations entre 1 et 3 points BLEU.
+Troisièmement, nous présentons un nouvel algorithme d'apprentissage multitâche qui équilibre les langues en mesurant la variation de poids du modèle tout au long de la formation.
+Quatrièmement, nous montrons que les systèmes de TA traduisant plusieurs langues sources et cibles sont meilleurs que des systèmes unidirectionnels, même optimisés.
+
+Dans la troisième partie de la thèse, nous présentons une approche de la génération de texte pour un domaine à faibles ressources, la poésie.
+Premièrement, nous entraînons un modèle de langage et concevons des règles qui génèrent diverses structures et rimes en fonction des spécifications de l'utilisateur.
+Deuxièmement, nous montrons que les poèmes générés par ce système, utilisés comme données d'entraînement, permettent à un modèle de langage de générer des poèmes qui riment, sans contraintes basées sur des règles. Autrement dit, l’utilisation de données synthétiques permet de généraliser un modèle entraîné sur un petit ensemble de données du domaine.
+
+Dans l’ensemble, cette thèse offre une perspective unifiée qui améliore notre compréhension des principales techniques de régularisation~: réglage des hyperparamètres, aspect de la fonction de coût, entraînement multitâche, et utilisation de données auxiliaires. La thèse montre également que celles-ci sont des stratégies efficaces et efficientes pour améliorer la traduction automatique neuronale et la génération de texte à faibles ressources.
+
+
+\textbf{Mots clés: traduction automatique, génération de texte, entraînement à faibles ressources, régularisation, apprentissage automatique.}
+
+\setlength{\leftskip}{0pt}
+\end{otherlanguage}
+
+\setlength{\parskip}{0pt}
+
+% \endgroup			
+% \vfill

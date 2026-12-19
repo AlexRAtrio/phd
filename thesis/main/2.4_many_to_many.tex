@@ -1,0 +1,119 @@
+\cleardoublepage
+\chapter[Many-to-many Multilingual Low-Resource Training]{Many-to-many Multilingual Low-Resource Training}
+\label{chapter:many-to-many} % before: {appendix:appendix-multilingual}
+% Info on data and so on in _UNISUB_nbs/data_analysis/multilingual_tags.ipynb
+
+
+In Chapter~\ref{chapter:wmt21} we have discussed the use of various tasks as auxiliary tasks in a multitask setting. In Chapter~\ref{chapter:dyn-scheduling} we have presented a self-paced many-to-one multilingual system, making use of translation of higher-resourced languages as an auxiliary task to improve the quality of low-resource systems. In this appendix we will present many-to-many multilingual systems, and show in particular that they outperform both default and stronger, regularized unidirectional baselines.
+
+
+% ================================================
+\section{Data and Systems}
+
+We compare models in four directions: HSB$\leftrightarrow$DE and DE$\leftrightarrow$EN using two low-resource parallel datasets of 60k (HSB-DE) and 120k (DE-EN) lines respectively\footnote{This data was presented in Chapter~\ref{chapter:eamt-icon}.}.
+For each direction we train a baseline unidirectional system with recommended \hp\ per OpenNMT-py for middle and high-resource translation, as well as a unidirectional system that has more aggressive regularization, which we proved to be beneficial on very low-resource datasets (Chapter~\ref{chapter:eamt-icon}). The \hp\ for our optimized systems are the ones obtained for our best-performing models in Chapter~\ref{chapter:eamt-icon}\footnote{We make public the configuration files that create these systems in the OpenNMT-py framework (\href{https://github.com/AlexRAtrio/many-to-many}{github.com/AlexRAtrio/many-to-many}).}.
+
+\begin{table}[ht] 
+\centering
+\begin{tabular}{llr}
+\rowcolor{white} % this is necessary if the previous table had some \rowcolor{}
+\toprule
+\textbf{Model Type} & \textbf{Data} & \textbf{Lines} \\
+\cmidrule(lr){1-1} \cmidrule(lr){2-2} \cmidrule(lr){3-3}
+HSB$\leftrightarrow$DE & WMT20 Low-res & 60k \\
+DE$\leftrightarrow$EN & NewsComm. v13 & 120k \\
+HSB$\leftrightarrow$DE$\leftrightarrow$EN & WMT20 Low-res (upsampled) \& & 60k (120k) \\
+& NewsComm. v13 & 120k \\
+\bottomrule
+\end{tabular}
+\caption[Multilingual models and their data.]{The three types of multilingual models trained in this section (two bilinguals and a multilingual type) and the data used to train each of them. For each of these types of models, we train two, with different levels of regularization through their \hp\, as shown in Table~\ref{tab:multitask-multilingual-scores}.}
+\label{tab:multitask-multilingual-data}
+\end{table}
+
+Additionally, as we show in Table~\ref{tab:multitask-multilingual-data}, for each of the two datasets we train a bilingual (bidirectional) system for each of the two sets of \hp. Finally, we also train trilingual systems in all four directions: HSB$\leftrightarrow$DE and DE$\leftrightarrow$EN. This means that the trilingual models are capable of HSB$\leftrightarrow$EN translation, but only zero-shot, since they have not been trained for it.
+
+We train all models until convergence: the unidirectional models train for a maximum of 16 hours, the bidirectional models for 22, and the trilingual for 56 hours.
+For the trilingual model, we upsample by two the HSB-DE data, but since all models are trained until convergence, scores remain comparable.  For all cases, batches are sampled uniformly from all translation directions. 
+
+We use Google's SentencePiece \footnote{\url{https://github.com/google/sentencepiece}}, to learn a joint trilingual vocabulary for all cases, from the two datasets in Table~\ref{tab:multitask-multilingual-data}.  We train the tokenizer with character\_coverage=1. We add language tags in the vocabulary for each target language (\texttt{<HSB>, <DE>, <EN>}). Although for training multilingual systems both the source and target sentences can be prepended with a language token \citep{tang-etal-2021-multilingual}, in our system only the source is tagged (in both training and testing), with a target language tag prepended to each sentence plus a whitespace, while the target always remains as untagged, following previous research in multilingual NMT \citep{johnson-etal-2017-googles,aharoni-etal-2019-massively,arivazhagan2019massively}, and also more broadly in multitasking \citep{raffel2020exploring}.
+
+
+% ================================================
+\section{Results}
+
+\begin{table}[htb!]
+\centering
+\begin{tabular}{lDl@{\hspace{0.9cm}}GGG}
+\toprule
+\textbf{Direction} & \textbf{HPs} & \textbf{Model}  & \textbf{BLEU$\uparrow$} & \textbf{chrF$\uparrow$} & \textbf{Xent$\downarrow$} \\
+ & & &  (test) & (test) & (train)\\
+\cmidrule(lr){1-1} \cmidrule(lr){2-3} \cmidrule(lr){4-6}
+
+\multirow{6}{*}{\textbf{HSB$\rightarrow$DE}} & \multirow{3}{*}{\texttt{bl}} & \texttt{unidirectional} & 42.19 & 68.27 & \textbf{0.01} \\ 
+ & & \texttt{\textcolor{black}{bilingual-hsb$\leftrightarrow$de}} & 40.62 & 67.65 &	0.05 \\ 
+ & & \texttt{\textcolor{black}{trilingual-hsb$\leftrightarrow$de$\leftrightarrow$en}} &  41.64 & 68.46 & 0.33 \\
+ \cdashline{2-3} \cdashline{4-6}
+ & \multirow{3}{*}{\texttt{reg}} & \texttt{unidirectional} & 47.20 & 71.73 & 0.07 \\ 
+ & & \texttt{\textcolor{black}{bilingual-hsb$\leftrightarrow$de}} & 45.71 & 70.77 & 0.17 \\ 
+ & & \texttt{\textcolor{black}{trilingual-hsb$\leftrightarrow$de$\leftrightarrow$en}} & \textbf{49.42} & \textbf{73.59} & 0.67 \\ 
+ \cmidrule(lr){1-1} \cmidrule(lr){2-3} \cmidrule(lr){4-6}
+
+ \multirow{6}{*}{\textbf{DE$\rightarrow$HSB}} & \multirow{3}{*}{\texttt{bl}} & \texttt{unidirectional} & 40.47 & 66.87 & \textbf{0.02} \\ 
+ & & \texttt{\textcolor{black}{bilingual-hsb$\leftrightarrow$de}} & 40.92 & 67.09 & 0.05 \\
+ & & \texttt{\textcolor{black}{trilingual-hsb$\leftrightarrow$de$\leftrightarrow$en}} & 42.03 & 68.67 & 0.33 \\
+ \cdashline{2-3} \cdashline{4-6}
+ & \multirow{3}{*}{\texttt{reg}} & \texttt{unidirectional} & 46.31 & 70.47 & 0.08 \\ 
+ & & \texttt{\textcolor{black}{bilingual-hsb$\leftrightarrow$de}} & 46.81 & 70.61 & 0.16 \\ 
+ & & \texttt{\textcolor{black}{trilingual-hsb$\leftrightarrow$de$\leftrightarrow$en}} & \textbf{49.81} & \textbf{73.71} & 0.67 \\ 
+ \cmidrule(lr){1-1} \cmidrule(lr){2-3} \cmidrule(lr){4-6}
+
+ \multirow{6}{*}{\textbf{DE$\rightarrow$EN}} & \multirow{3}{*}{\texttt{bl}} & \texttt{unidirectional} & 29.94 & 56.72 & \textbf{0.16} \\ 
+ & & \texttt{\textcolor{black}{bilingual-en$\leftrightarrow$de}} & 32.16 & 58.63 & 0.92 \\ 
+ & & \texttt{\textcolor{black}{trilingual-hsb$\leftrightarrow$de$\leftrightarrow$en}} & 31.02 & 57.96 & 0.39 \\ 
+ \cdashline{2-3} \cdashline{4-6}
+ & \multirow{3}{*}{\texttt{reg}} & \texttt{unidirectional} & 35.77 & 61.27 & 0.67 \\ 
+ & & \texttt{\textcolor{black}{bilingual-en$\leftrightarrow$de}} & \textbf{36.06} & \textbf{61.83} & 0.91 \\ 
+ & & \texttt{\textcolor{black}{trilingual-hsb$\leftrightarrow$de$\leftrightarrow$en}} & 34.57 & 60.99 & 0.66 \\ 
+ \cmidrule(lr){1-1} \cmidrule(lr){2-3} \cmidrule(lr){4-6}
+
+ \multirow{6}{*}{\textbf{EN$\rightarrow$DE}} & \multirow{3}{*}{\texttt{bl}} & \texttt{unidirectional} & 21.94 & 53.93 & \textbf{0.15} \\ 
+ & & \texttt{\textcolor{black}{bilingual-en$\leftrightarrow$de}} & 23.63 & 55.34 & 0.78 \\
+ & & \texttt{\textcolor{black}{trilingual-hsb$\leftrightarrow$de$\leftrightarrow$en}} & 22.75 & 54.41 & 0.57 \\ 
+ \cdashline{2-3} \cdashline{4-6}
+ & \multirow{3}{*}{\texttt{reg}} & \texttt{unidirectional} & 26.61 & 57.72 & 0.85 \\ 
+ & & \texttt{\textcolor{black}{bilingual-en$\leftrightarrow$de}} & \textbf{27.10} & \textbf{58.00} & 0.87 \\ 
+ & & \texttt{\textcolor{black}{trilingual-hsb$\leftrightarrow$de$\leftrightarrow$en}} & 26.07 & 57.40 & 0.66 \\ 
+
+\bottomrule
+\end{tabular}
+\caption[Results of the unidirectional and multilingual systems]{Results of the unidirectional and multilingual systems.
+In each of the four directions, for each model setup we compare two sets of \hp: a baseline, less regularized set (\texttt{bl}), and an optimized, more regularized one (\texttt{reg}). We show in \textbf{bold} the best scores in each metric for each of the four directions.}
+\label{tab:multitask-multilingual-scores}
+\end{table}
+
+In Table~\ref{tab:multitask-multilingual-scores} we provide the scores for all directions (evaluated on the WMT20 \texttt{devel} set for HSB-DE, and a sample of 1k lines of NC v.13 for DE-EN) as well as the comparable unidirectional baselines and optimized scores. For each model we evaluate the checkpoint that obtains the highest BLEU score on the dev set, and evaluate BLEU score and chrF on the test set and cross-entropy loss on the train set.
+
+In all four directions we obtain best scores with the regularized \hp. In the lower-resourced directions (DE$\leftrightarrow$HSB) increasing the amount of multilingual parallel data without increasing also the regularization does not produce consistent improvements, and on the more resourced directions (DE$\leftrightarrow$EN) the improvements are small.
+
+Specifically focusing on the more regularized models: for the HSB$\rightarrow$DE direction we observe that the bilingual model is not able to reach the score obtained by the unidirectional model (although it still improves over the baseline), and the trilingual model reaches the highest score. We see very similar results on the opposite DE$\rightarrow$HSB direction, and in this case the bilingual model reaches similar scores as the unidirectional one. We also observe that the trilingual model reaches very similar scores in both directions HSB$\leftrightarrow$DE as well, which shows that the regularization introduced by the third language and two additional directions is slightly more beneficial to the DE$\rightarrow$HSB direction than the other one, since the baseline scores in DE$\rightarrow$HSB are lower. This is unexpected, as having had more training in generating DE would reasonably result in higher scores on the HSB$\rightarrow$DE direction. 
+
+Regarding the DE$\rightarrow$EN and EN$\rightarrow$DE directions, we observe a big difference between the baselines (8 BLEU points), which also holds between the two optimized models, the two directions in the bilingual model, and the two directions in the trilingual model. The improvements provided by each of the three non-baseline models are comparable in both directions. We observe that the trilingual model does not improve over the regularized unidirectional model in either of the two cases. We conclude that the addition of a third language (HSB, in this case) benefits more if it is a higher-resource one.
+
+% ================================================
+\section{Discussion}
+
+% on train loss
+The bilingual models and the trilingual model have remarkably higher loss values than their unidirectional counterparts. We hypothesize that the cause is the same as in Section~\ref{sec:eamt-icon-additional-corpora}: a more regularized model is more likely to optimize into flatter regions of the loss landscape, even if the loss of the weights is higher. Settling into flatter regions allows the model to generalize better, particularly when there is more difference between its training data and the unseen test data. In this specific case, we argue that the introduction of a multilingual task serves as a kind of regularization, as would any auxiliary task, which explains the increase of BLEU in the multilingual model. Similarly, the increased loss also indicates that the model is not wasting as much of its learning in modeling dataset-specific patterns. This also maintains our previous explanation that the smaller amount of training there is, the more regularization is needed, which explains why the trilingual model outperforms the optimized model for HSB$\rightarrow$DE but not DE$\rightarrow$EN. 
+
+% on accumulated regularization from different sources
+As we can see, in each direction, the highest score is always achieved by a multilingual model, despite the already well-optimized hyper-parameters of the regularized unidirectional models. Experiments in Chapter~\ref{chapter:eamt-icon} show that the optimized \hp\ used in the optimized models are close to the highest amount of regularization that the model can be trained with without lowering translation quality. The scores obtained here show that an additional source of regularization, in the form of multitask multilingual training, can introduce even more regularization than what can be obtained from the regularization factors (dropout, learning rate, warmup steps, gradient clipping), without the generalization ability of the model degrading. This shows that even if regularization coming from one source may be at its maximum (before model quality starts decreasing), overall regularization may still be possible if coming from an additional source. % ARA: alternatively, this could also be explained by saying that we are increasing the amount of training data, so maybe the multitask/multilingual models could actually take more regularization from their factors.
+
+% small point on generalization
+% Finally, it is also worthy of note that some (or most) of the bilingual models' ability to generalize better might not be fully exploited in this setting, given the extreme similarity between the HSB-DE parallel data and its development and test sets \citep{scherrer-etal-2020-university}.
+
+% ================================================
+\section{Conclusion}
+
+In this chapter we have trained unidirectional, bilingual, and trilingual models for two low-resource datasets, in four translation directions. For each of them, we observed improved results by training with more regularized \hp\ (see Chapter~\ref{chapter:eamt-icon}). We show that, particularly when coupled with increased regularization, very low-resource systems benefit greatly from increasing the amount of languages they translate to, at least up to three (+7 and +9 BLEU points). More resourced (but still low-resource) systems also benefit from translating into several languages, although the best results are obtained when translating into two and not three languages (+6 and +5 BLEU points).
+
+Future work should clarify the cause for this drop of improvements. We posit two options: i) additional training on a much lower-resourced dataset does not improve results (but translating into a third language would improve them, if dataset size was higher), ii) as the main dataset size increases, benefits from many-to-many training decrease.

@@ -1,0 +1,22 @@
+# # conda create --name NAME python=3.9.7
+
+conda update -n base -c defaults conda
+pip install --upgrade pip
+
+conda install jupyterlab
+conda install -c conda-forge nodejs
+jupyter labextension install jupyterlab-tabular-data-editor
+conda install -c conda-forge matplotlib
+conda install numpy
+conda install pandas
+pip install sacrebleu
+
+conda install pytorch==1.6.0 cudatoolkit=10.2 -c pytorch -c=conda-forge
+
+# not 2.3 because # https://github.com/OpenNMT/OpenNMT-py/pull/2198
+git clone https://github.com/OpenNMT/OpenNMT-py.git --branch 2.0.1
+cd OpenNMT-py
+python setup.py install
+pip install pyonmttok
+conda install sacremoses
+conda install -c conda-forge scikit-learn

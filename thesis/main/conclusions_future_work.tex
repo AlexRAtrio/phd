@@ -1,0 +1,84 @@
+\cleardoublepage
+% Not more than 4-5 pages between the two
+\chapter[Conclusion and Perspectives]{Conclusion and Perspectives}
+\label{chapter:conclusion-future-work}
+
+% = = = = = = = = = = = = = = = = = = = = = = = = = = =
+\section{Conclusion}
+\label{sec:conc-fw-conclusion}
+
+This thesis deals with some problems that arise when training neural machine translation and text generation systems in low-resource settings. Due to the scarcity of data, these systems have limited generalization abilities, since it is harder to differentiate between patterns in the data that the model should learn because they are generalizable, and local patterns that should not be learned because they are artifacts due to the small training set.
+
+We have presented solutions to this problem that rely on the use of regularization techniques.
+In Part~\ref{part:loss_landscape}, we explored the benefits of regularization through \hp\ for low-resource NMT and the relationship between regularization and the shape of the parameter space, as well as an estimation of a models' neighborhood of the loss landscape.
+In Part~\ref{part:multitasking}, we studied the methods to improve the use of auxiliary data, in the form of multitasking and multilingual systems, for low-resource NMT.
+Finally, in Part~\ref{part:digital_lyric}, we examined how to improve text generation with LMs that are fine-tuned on small amounts of data, by making use of synthetic data and rule-based constraints.
+
+More specifically, we contributed in the following ways to the improvement of translation and text generation training in low-resource settings.
+
+\begin{itemize}
+    
+    \item We showed that stronger regularization \hp\ improve scores for a variety of low-resource NMT datasets (Chapter~\ref{chapter:eamt-icon}). We showed that standard \hp\ are not suited to train Transformer networks in low-resource settings. Considering batch size, learning rate, dropout rate, and gradient clipping, we showed that a less accurate gradient -- as the result of increasing the values of these \hp\ -- produces better results, in particular if several of them are applied at the same time. We explained the improvements brought by regularization in relation to the generalization abilities of flat regions in the parameter space.
+    % Experiments on three samples of different sizes of a low-resource dataset and four other low-resource datasets (10k lines to 120k) show improvements versus strong baselines of between 2.9 and 5.3 \textsc{Bleu} points.
+
+    % ARA: new
+    \item We showed that linear interpolation with random perturbations is an efficient method to estimate the neighborhood in the loss landscape around a model (Chapter~\ref{chapter:landscape}). We proposed various measures of flatness for an estimated neighborhood, and showed a significant correlation with \textsc{Bleu} score on the development set during training, which indicates that flatter regions generalize better. We also propose a solution to integrate landscape flatness information on standard SDG, in order to train the model directly on flatter areas. 
+
+
+    \item We showed that when some of the most commonly used techniques for low-resource and unsupervised machine translation are assembled into complex multi-stage pipelines, their usage brings minimal or no benefits to the final scores (Chapter~\ref{chapter:simplified-pipeline}). We proposed a simplified pipeline consisting of parent-child transfer learning, one round of back-translation for low-resource training, and two rounds for unsupervised training, with no use of common techniques such as multiple initializations or multitask and multilingual training. We compared our simplified pipeline with the best-scoring systems in the WMT 2021 Shared Task on Unsupervised MT and Very Low Resource Supervised MT.  Of the four compared directions, our simpler pipeline obtains comparable scores to the highest-scoring team in one unsupervised and the two supervised ones, and improves over the other unsupervised direction.
+    % Of the four compared directions, in the two supervised ones our system obtains between 2.5 and 3 \textsc{Bleu} points less than the highest-scoring team, but without their use of almost half a dozen techniques. In the two unsupervised directions, our system obtains 0.6 \textsc{Bleu} points less than the highest scoring team, and in the other, 3.2 more, also without the use of many additional techniques.
+    
+    \item We studied the improvements provided by back-translation and transfer learning from various parent models, and presented systems for translating from Upper Sorbian into German and back, which rely on fixed-scheduled multitask training, for the WMT 2021 Unsupervised MT and Very Low Resource Supervised MT Task (Chapter~\ref{chapter:wmt21}). We introduced two new document-level auxiliary monolingual tasks which encourage the model to pay more attention to inter-sentential context. We observe that with a schedule of various tasks, our final systems improve over our baseline, particularly when the low-resource language is on the target side.
+    % Additionally to existing auxiliary tasks like Masking and Translation Language Modeling, we present our own two novel, document-level monolingual tasks: Mask Document First Words and Next Sentence Generation. The former relies on applying a masking task to the first word of each sentence in a paragraph, encouraging the model to pay more attention to inter-sentential context, and the latter consists in masking most of the words in the last sentence in a paragraph and tasking the model with predicting it, which equates to generating the majority of the sentence, for which it has access to many previous untouched sentences for context. We observe that with a schedule of these tasks, our final systems improve over our baseline between 1.4 and 4.6 \textsc{Bleu} points on the test set, obtaining the best results when the low-resource language is on the target side.
+           
+    % new
+    \item We designed a self-paced many-to-one multilingual NMT system for low-resource language pairs (Chapter~\ref{chapter:dyn-scheduling}). In particular, we studied whether the variation of weights during training can be used as a measure of competence, and whether this can be used to dynamically select on which task to train, in order to better allocate training resources for tasks depending on model competence. Although we obtain better results with multilingual shuffled batches after uniform upsampling, our system sheds light on the role of many-to-one training for low-resource translation.
+
+    \item We showed that the addition of multiple target languages during training of low-resource NMT systems improves their scores, but only if paired with increased regularization (Chapter~\ref{chapter:many-to-many}). Additionally, less-resourced models benefit from multiple (more than two) target languages, but better-resourced models do not benefit as much from learning to translate into multiple languages.
+    
+    \item We contributed to a system for targeted generation of French and English poetry (Chapter~\ref{chapter:digital-lyric}). We designed a hybrid system combining various language models, a phonetic dictionary, and algorithms for generating rhyming poetic data that can be adapted by users to various topics and emotions, across several stages of generation. Since the very small amount of training data makes it impossible for a neural system to learn these objectives via training, we devised several strategies to alleviate this problem. We constrained the generation of lengths of verses and stanzas with rules, trained domain- and emotion-specific language models for textual adaptation, created a rhyming dictionary from a phonetic dictionary, and combined a rule-based algorithm with language model scoring for rhyming adaptation.
+    
+    \item We contributed to a solution for fine-tuning a LM in a low-resource setting that uses synthetic data (Chapter~\ref{chapter:dl-endtoend}).  The LM is fine-tuned with data generated by our system, which is enabled to rhyme thanks to the above-mentioned rule-based algorithm. We evaluated the rhyming quality of the resulting system with our own metric, and found that the LM trained on synthetic data was able to correctly rhyme in both couplets and quatrains. Our approach improves over the scores of the same LM when fine-tuned with a larger set of naturally occurring data featuring general poetry.
+    % We evaluate the rhyming quality of the resulting system with our own metric, differentiating between perfect and assonant rhymes, and find that the synthetic-data trained language model is able to correctly rhyme $\sim$60\% of couplets (after removing $\sim$20\% of its generated lines), and $\sim$45\% of ABAB quatrains (after removing $\sim$50\% of its generated lines). Compared with the same language model (GPT-2) when fine-tuned with much more naturally occurring data featuring general poetry, we noticeably improve over its score of only 11\% of its generated couplets rhyming.
+
+    
+\end{itemize}
+
+To sum up, in this thesis we have proposed improvements for low-resource NMT and text generation that rely on various regularization techniques, including obtaining noisier gradients through the \hp\ of the model, the scheduled use of auxiliary data in the form of denoising tasks and multilingual tasks, the combination of rules with neural systems, and the use of synthetic data for training.
+We have thus shown that opportunities for knowledge transfer across tasks are numerous, and that % . Secondly, as we have also shown, 
+several \hp\ can be optimized by studying how the training evolves. 
+% This stance is the common denominator of many parts of this thesis. 
+
+% Isn't what follows the same story as in line 44? If yes, maybe keep the version below only, but in fact you just summarized the chapters before, so no need to repeat again the "links" here.
+% We have discussed the possibility of dynamically measuring the flatness of the path of a model within its weight space as it is being trained (Chapter~\ref{chapter:landscape}), a fixed multitask schedule that uses many auxiliary tasks (Chapter~\ref{chapter:wmt21}), a self-paced learning algorithm to balance the training of a multilingual system (Chapter~\ref{chapter:dyn-scheduling}), and systems that learn to generate text through several stages (Chapters~\ref{chapter:digital-lyric} and~\ref{chapter:dl-endtoend}). 
+
+
+% = = = = = = = = = = = = = = = = = = = = = = = = = = =
+\section{Perspectives}
+\label{sec:conc-fw-future-work}
+
+In this thesis, we considered that the paradigm of training a model to perform a single task with mostly fixed \hp\ (except dynamic ones such as the learning rate) may not be the best paradigm that we can reach.
+We propose here new avenues of research to continue improving over the paradigm of ``fixed training for one task''. We hope that these will contribute to the already existing shift towards new training paradigms that in some domains of NLP are becoming popular, like transfer learning from pre-trained models or massively multilingual systems.
+
+% - - 
+% study better why some multitasking works and some does not 
+When a neural network is trained on multiple tasks simultaneously, it can either leverage its learning from each task to improve overall performance, but sometimes experiences performance degradation. This difference may come from the choices of tasks, from the architecture of the network, or from various \hp\ related to multitask training, like the sampling between the various tasks. It is thus necessary to understand the difference in the system's behavior between the cases where multitask training is beneficial and the cases where it is not. As an example, current research on distillation and pruning methods also helps to highlight inefficient and poorly understood network architectural choices. As an additional example, as we have shown, low-resource multilingual NMT systems benefit more from decoding into many languages than encoding many languages. By studying how network weights are updated when successfully learning and leveraging multiple tasks, we should aim to select better-suited architectures for a given setting and optimize the limited representational capacity of models.
+
+% - - 
+% monitoring system for narrower experts
+A narrow expert model excels in a specific task, whereas a competent generalist model can handle numerous tasks, albeit often lacking the quality achieved by narrow experts. (An example would be a well-trained unidirectional translation system compared to a foundational model like GPT-3.) However, training competent generalists necessitates vast amounts of unlabeled data, which is difficult for most researchers and practitioners due to limited resources. We propose as future work an approach that bridges the gap between narrow experts and competent generalists by employing meta-learning systems. This could involve
+the design of a monitoring system, which would be trained on % APB: do you means it learns from all what follows? % ARA: yes, changed "learns from" to "is trained on"
+different features from many datasets, similarities between various training objectives or tasks, the impact of regularization factors on gradient noise, and different network architectures. At inference time, the monitoring system's role is to continuously assess a narrow expert model during training 
+by analyzing these static and dynamic properties of the narrow expert and its data. Subsequently, it makes  % APB: but this seems a bit vague  % ARA: I rephrase a bit
+% and making
+regular adjustments to enhance the training process. These adjustments may include hyper-parameter tuning, data augmentation, or multi-task and multilingual training, all aimed at improving the narrow expert model's primary objective.
+    
+% - - 
+% meta-meta-learning from articles
+% While working on this thesis, % APB: could be improved... % ARA: below?
+In the process of conducting our research for this thesis,
+we observed multiple rediscoveries of the same findings by different researchers. In particular, many researchers adopt their own settings of \hp, and therefore it is uncertain how our proposals will impact the research community, as many practitioners may independently rediscover them. To address the high volume of applied research, we suggest employing meta-learning on scientific articles. By extracting article structure and metadata (e.g., datasets, frameworks, architecture), systems could be trained to provide optimal recommendations for new model training (task, data, resources). These recommendations may include optimal architecture, \hp, or regularization techniques like data augmentation, and should be related to dataset features such as linguistic variation, topic, genre, or similarity to other datasets in the literature.
+
+% - - 
+% add the following, as per andrei's comment and chatgpt re-writing % APB: yes, but after all, it looks a bit like a forced addition -- concluding on the past idea (which is extremely ambitious anyway!) seems fine to me.
+% In the past months, ChatGPT has emerged as a game-changer for text generation, although its impact on machine translation has been less pronounced. Looking ahead, a crucial question arising from our previous research on creative writing (Part~\ref{part:digital_lyric}) is how we can enhance the evaluation and comprehension of machine creativity, particularly on generated text.

@@ -1,0 +1,495 @@
+\cleardoublepage
+\chapter[Loss Landscape]{Loss Landscape}
+\label{chapter:landscape}
+% SOTA on https://www.overleaf.com/project/647097848c3f50f71740ca44
+
+
+% ====================================================
+\section{Introduction}
+\label{sec:landscape-intro}
+
+% - - % use this for the final version
+% In this chapter we study the role of the loss landscape for low-resource NMT. In particular, we propose a modification to the SGD algorithm which leverages the shape of the loss landscape to improve training of low-resource NMT systems.
+
+% We propose a method to estimate the immediate neighborhood of a model in the space of weights based on linear or curved weight interpolation. With this, we visualize this space and propose a method to measure its flatness, as this is the criterion used in our algorithm. We present experiments and visualizations from the training of MT systems.
+
+% Then we bring evidence, based on the inspection of existing models and of new ones, following the implementation of the proposed algorithm, that the exploration of the loss landscape improves convergence and performance, and specifically that flatter regions of the parameter space lead to models with improved generalization capabilities.
+% - -
+
+In this chapter we study the role of the loss landscape for low-resource NMT.
+In particular, we study the relation between the area within the loss landscape that a model occupies (whether it is flatter or sharper) and the model's generalization ability. As in Chapter~\ref{chapter:eamt-icon}, we measure the latter with BLEU \citep{papineni-etal-2002-bleu}, and the loss is the negative log-likelihood between the models' predictions and the true data, that the model trains to minimize.
+
+First, we study how well the loss landscape can be measured using linear interpolation, and propose a cost-effective method to estimate the immediate neighborhood around a point. Then, we propose various ways to measure the flatness of this neighborhood. Finally, we propose a solution to integrate an estimation of the loss landscape into the SGD algorithm to improve training of low-resource NMT systems, and perspectives to expand this work by using our method to quantify the relation between flatness and regularization and generalization.
+
+
+% ====================================================
+% \section{Data and Systems}
+
+% [re-copy the Data and Systems section from Flatness of the Landscape]
+
+% In this section we present the data and systems used for all the experiments of this chapter, with the exception of Section~\ref{subsec:landscape-interpolation}. % APB, better: "which uses a different setting, presented at the beginning of that section."
+% The data and systems used for it are presented at the beginning of the same section.
+
+
+% ====================================================
+\section{Estimating the Loss Landscape}
+\label{sec:landscape-estimating}
+
+In this section we study whether an interpolation method is suitable for measuring the loss landscape around a point in the parameter space (Section~\ref{subsec:landscape-interpolation}). We build on these observations and propose a cost-effective method to estimate the immediate neighborhood of a point in the parameter space without the use of back-propagation (Section~\ref{subsec:landscape-flatness}).
+% uncomment the next line for the final version
+% Finally, using our method, we study the connection between the estimated flatness of the neighborhood of a model and the related concepts of regularization and generalization.
+
+
+% ----------------------------------------------------------
+\subsection{Accuracy of Interpolation Method}
+\label{subsec:landscape-interpolation}
+% ·························································
+\subsubsection{Data and Systems}
+
+In this section we use a Transformer-base system from OpenNMT-py, trained on two low resource datasets, in either directions.\footnote{This system is presented in Chapter~\ref{chapter:many-to-many}.}  We train the system on a HSB-DE dataset (60k lines) and a DE-EN dataset (120k lines) and evaluate it on the HSB-DE test data, as presented in Chapters~\ref{chapter:eamt-icon} and~\ref{chapter:many-to-many} . The \hp\ for our optimized systems are the ones obtained for our best-performing models in Chapter~\ref{chapter:eamt-icon}.
+We choose this model as a well-performing system on low-resource NMT datasets, trained with large amounts of regularization.
+
+We use Google's SentencePiece\footnote{\url{https://github.com/google/sentencepiece}} to learn a joint trilingual vocabulary, from the HSB-DE and the DE-EN dataset.  We train the tokenizer with \emph{character\_coverage}=1. We add language tags in the vocabulary for each target language (\texttt{<HSB>, <DE>, <EN>}).
+
+
+% ··························································
+\subsubsection{Linear Interpolation between Two Parameter Sets} % : Linear vs.\ Curved ($sin(\frac{\alpha \pi}{2})\theta_{t} + cos(\frac{\alpha \pi}{2})\theta_{t1}$)
+\label{subsubsec:landscape-interp-between}
+
+We define linear interpolation between two points of the weight space $\theta_{t_1}$ and $\theta_{t_3}$ as $(1 - \alpha) \cdot \theta_{t_1} + \alpha \cdot \theta_{t_3}$. We define $\alpha$ as a default to $0.5$. We take this strategy from \citet{goodfellow2014qualitatively}, who use it to plot the training trajectory of a CNN and of fully connected feed-forward networks.
+
+We take a model, trained normally, and for each ordered group of $X=5$ checkpoints (separated by $Y=2500$ steps each) $\theta_{t_1}$, $\theta_{t_2}$, $\theta_{t_3}$, we interpolate ${\theta}_{t_2}'$ with $\theta_{t_1}$ and $\theta_{t_3}$, and compare the difference in score between ${\theta}_{t_2}$ and ${\theta}_{t_2}'$. If the difference is small, this means that linear interpolation serves as an accurate approximation to map the loss landscape. Conversely, if the loss landscape is highly irregular, we expect that a simple interpolation of the weights for each layer will not fall in the same region as gradient descent would. 
+
+That being said, if the interpolated models score higher, this can be explained as this method allowing the weights to set in flatter regions (since they require less precision to define), which mean more generalizable models. If the scores of the interpolated weights, however, are lower, then the method is not accurate enough to plot the landscape.
+
+\begin{table}[htb!]
+    \centering
+    \begin{tabular}{rrrr}
+    \toprule
+    \textbf{Step} & \textbf{Original} & \textbf{Estimated} & \textbf{Difference} \\
+        \cmidrule(lr){1-1} \cmidrule(lr){2-3} \cmidrule(lr){4-4}
+        12500 & 43.1 & 43.3 & 0.2 \\
+        25000 & 47.0 & 47.9 & 0.9 \\
+        37500 & 48.2 & 48.1 & -0.1 \\
+        50000 & 48.6 & 48.7 & 0.1 \\
+        62500 & 48.3 & 48.7 & 0.4 \\
+        75000 & 48.6 & 48.6 & 0.0 \\
+        87500 & 48.7 & 48.9 & 0.2 \\
+        100000 & 49.0 & 49.2 & 0.2 \\
+        112500 & 48.6 & 49.1 & 0.5 \\
+        125000 & 49.2 & 49.2 & 0.0 \\
+        137500 & 48.7 & 49.2 & 0.5 \\
+        \bottomrule
+    \end{tabular}
+    \caption[Interpolating selected checkpoints of a trained model.]{Linearly interpolating selected checkpoints of a trained model with previous and next checkpoints, with $\alpha=0.5$. We note the difference between the \textsc{Bleu} development scores from the estimated weights and the original ones, with positive values indicating better scores with the estimated weights. We can observe very small differences in scores between the actually trained models and the interpolated models from trained models.}
+    \label{tab:interp-alpha05}
+\end{table}
+
+From Table~\ref{tab:interp-alpha05} we can conclude that when training a model normally, between two steps, either (i) the trajectory of the training in the weight space is very straightforward, which means that we can estimate it by using linear interpolation, or (ii) the amount of space around a model that is typically covered within a few steps is very regular, and even if linear interpolation is not retracing the path that the training trajectory took, it stills results in models of comparable quality. We also note that the model shown here is very regularized, both in terms of \hp\ and auxiliary data, which might explain why the area around all the trained checkpoints is regular; since a heavily regularized model is more unlikely to optimize into sharper points.
+
+
+% ··························································
+\subsubsection{Using Extrapolation to Predict New Weights}
+\label{subsubsec:landscape-interp-predict}
+
+We now show how to use an interpolation method to predict the direction for a new set of weights. We present the following experiment: by increasing $\alpha$ above 1, we should be able to predict, or extrapolate, a new set of weights. With this, we consider the following idea: with a hyper-parameter $\sigma$, we take initial existing weights ${\theta}_{t_1}$, $\theta_{t_2}$, and then for every $\sigma$ steps, we define $\theta_{t_3}'$ as the extrapolation between $\theta_{t_1}$ and $\theta_{t_2}$ with $\alpha > 1$. This means that when $\sigma = 1$, only the first two sets of weights would be actually learned, and when $\sigma = 10$, every tenth set of weights would be predicted, not learned.
+
+\begin{figure*}
+    \centering
+    \includegraphics[width=0.99\textwidth]{images/loss_landscape/interpolated_weights_score.png}
+    \caption[Scores of extrapolated weights.]{Scores of extrapolated weights. The normally-trained model (\texttt{hsb+de+en\_tagged}) overperforms the points predicted with extrapolation (\texttt{hsb+de+en\_tagged\_predict\_interp}, presented in Section~\ref{subsubsec:landscape-interp-predict}), but when using interpolation to find middle points between the trajectory of normal training, we obtain slightly higher scores (\texttt{hsb+de+en\_tagged\_interp}, presented in Section~\ref{subsubsec:landscape-interp-between}).}
+    \label{fig:interp-weights-scores}
+\end{figure*}
+
+In Figure~\ref{fig:interp-weights-scores} we show BLEU scores with $\sigma = 5$ and $\alpha = 1.5$. We observe, particularly at the beginning, that this prediction is noticeably worse, although as weights stabilize by training for longer, the decrease in score is not as significant. 
+
+\begin{table}[htb!]
+    \centering
+    \begin{tabular}{llrr}
+    \toprule
+    \textbf{Extrapolation} & \textbf{Model} & \textbf{BLEU} & \textbf{$ \theta_{t_3}' - \theta_{t_3}$}\\
+    \hline
+        - & $\theta_{t_1}\ $ (7500 steps) & 36.8 & -\\
+        - & $\theta_{t_2}$ (10000 steps) & 40.9 & -\\
+        - & $\theta_{t_3}$ (12500 steps) & \textbf{43.1} & -\\
+        \hdashline
+        \multirow{5}{*}{$\theta_{t_3}'$} & $\text{extrapolate}(\theta_{t_1}, \theta_{t_2}, \alpha=1.15)$ & 41.0 & -2.1\\
+        & $\text{extrapolate}(\theta_{t_1}, \theta_{t_2}, \alpha=1.25)$ & 40.9 & -2.2 \\
+        & $\text{extrapolate}(\theta_{t_1}, \theta_{t_1}, \alpha=1.50)$ & 40.3 & -2.8 \\
+        & $\text{extrapolate}(\theta_{t_1}, \theta_{t_2}, \alpha=1.75)$ & 36.4 & -6.7 \\
+        & $\text{extrapolate}(\theta_{t_1}, \theta_{t_2}, \alpha=2.00)$ & 3.7 & -39.4 \\
+
+    \bottomrule
+    \end{tabular}
+    \caption[Predicting weights by extrapolation of an early checkpoint.]{Predicting the equivalent of $\theta_{t_3}$ ($\theta_{t_3}'$) for two training steps, by extrapolating $\theta_{t_1}$ and $\theta_{t_2}$. Using $\sigma$ of 5, we take the first and last data point in Figure~\ref{fig:interp-weights-scores}, and together with the value of $\alpha$ of $1.5$ already shown in the figure, we also extrapolate with various values. The checkpoint being extrapolated is found early during the training (at 12500 steps out of 137500).}
+    \label{tab:predict-interp-alphas_one}
+\end{table}
+
+
+\begin{table}[htb!]
+    \centering
+    \begin{tabular}{llrr}
+    \toprule
+    \textbf{Extrapolation} & \textbf{Model} & \textbf{BLEU} & \textbf{$\theta_{t_3}' - \theta_{t_3}$}\\
+    \hline
+
+        - & $\theta_{t_1}\ $ (132500 steps) & 49.0 & - \\
+        - & $\theta_{t_2}$ (135000 steps) & \textbf{49.3} & - \\
+        - & $\theta_{t_3}$ (137500 steps) & 48.7 & - \\
+        \hdashline
+        \multirow{5}{*}{$\theta_{t_3}'$} & $\text{extrapolate}(\theta_{t_1}, \theta_{t_2}, \alpha=1.15)$ & 49.2 & 0.5 \\
+        & $\text{extrapolate}(\theta_{t_1}, \theta_{t_2}, \alpha=1.25)$ & 49.2 & 0.5 \\
+        & $\text{extrapolate}(\theta_{t_1}, \theta_{t_2}, \alpha=1.50)$ & 49.0 & 0.3 \\
+        & $\text{extrapolate}(\theta_{t_1}, \theta_{t_2}, \alpha=1.75)$ & 38.4 & -10.3 \\
+        & $\text{extrapolate}(\theta_{t_1}, \theta_{t_2}, \alpha=2.00)$ & 34.9 & -13.8 \\
+
+    \bottomrule
+    \end{tabular}
+    \caption[Predicting weights by extrapolation of a later checkpoint.]{As in Table~\ref{tab:predict-interp-alphas_one}, but extrapolating one of the last checkpoints during training until model convergence.}
+    \label{tab:predict-interp-alphas_two}
+\end{table}
+
+We now take the first checkpoint (for $\sigma = 5$) and the last one for our trained model, and compare the trained checkpoint $\theta_{t_3}$ with our estimated model $\theta_{t_3}'$, from $\theta_{t_1}$ and $\theta_{t_2}$, with various values of $\alpha$. We observe differences depending on the point in the training that the model is. At the beginning of training (Table~\ref{tab:predict-interp-alphas_one}), we cannot obtain significantly better results by predicting a step with linear interpolation than by learning the weights (which is a reasonable result). Additionally, quality quickly degrades the farthest away we move from our last set of trained weights, $\theta_{t_2}$.
+
+However, when the model has been well trained (Table~\ref{tab:predict-interp-alphas_two}), it seems that the space around it in the loss landscape is different. We see how smaller values of $\alpha$ result in an increase of half a \textsc{Bleu} point. This can be explained by the model setting on sharper and lower regions of the landscape, in order to minimize training loss: the less precise method of interpolation improves the results, since it is more likely to set on flatter areas (due to it being less precise), which in turn generalizes better to the test set.
+
+These results show that interpolating from existing sets of weights can provide further regularization to the model, as well as additional exploratory abilities, all with a lower computing time than training another step. However, if we compare the results from Tables~\ref{tab:predict-interp-alphas_one} and~\ref{tab:predict-interp-alphas_two}, we observe that deciding at which points during training to apply this method is a non trivial question.
+
+It remains to be seen whether curved interpolation ($sin(\frac{\alpha \pi}{2})\theta_{t} + cos(\frac{\alpha \pi}{2})\theta_{t1}$) might model with more precision the loss landscape, as well as whether considering various previous models, instead of just two as we have done in this section, might improve as well the modeling of the training trajectory, or training a model to interpolated a set of weights, from an ordered sequence of previous ones.
+
+
+% APB: let's remove this for now, it is a rather small observation
+% It is also worthy of note that since the relative difference between the early $\theta$s is much larger than the later ones, the same value of $\alpha$ produces much drastic changes in the earlier $\hat{\theta}_{t2}$ than the later ones. This means that $\alpha$ might need to be adjusted based on the point in the training schedule.  [todo]
+
+% - Also, try this but for predicting $\theta_t$, let's use several thetas to do the extrapolation, not just $\theta_{t-1}$
+
+
+% ··························································
+%\subsubsection{Learned Interpolation}
+
+%- Instead of doing simple linear interpolation, can we not teach a model to ``interpolate''? Give it two weights $\theta_t$ and $\theta_{t2}$ and teach it to predict $\hat{\theta}_{t1}$ ?
+
+
+% ----------------------------------------------------------
+\subsection{Flatness of the Loss Landscape}
+\label{subsec:landscape-flatness}
+
+In this section we estimate the flatness of the loss landscape around a point in the parameter space, that is, a model $\theta$.
+
+
+% ----------------------------------------------------------
+\subsubsection{Data}
+
+For our experiments in this section, we train an NMT system on the very low-resource Galician (\textsc{Gl}) - English (\textsc{En}) dataset from the multilingual TED corpus \citep{qi-etal-2018-pre}, with sizes of training, development and test sets shown in Table~\ref{tab:loss-data}.
+
+\begin{table}[htb]
+    \centering
+    \begin{tabular}{lrrrr}
+          \toprule
+          & \multicolumn{2}{c}{\textbf{Train}} & \textbf{Dev} & \textbf{Test} \\
+          & Lines & Words (tgt) & Lines & Lines \\
+          \cmidrule(lr){2-3} \cmidrule(lr){4-4} \cmidrule(lr){5-5}
+          \textbf{\textsc{Gl}-\textsc{En}} & 10017 & 214k & 682 & 1007 \\  % APB: I removed ' as separator of thousands, because in English it should be ,
+          \bottomrule
+    \end{tabular}
+    \caption[Data used in this chapter.]{Data used in this chapter.}
+    \label{tab:loss-data}
+\end{table}
+
+We filter lines longer than 100 tokens, resulting in 9970 lines. We train a Unigram LM model \citep{Kudo2018-xx} from SentencePiece\footnote{\href{https://github.com/google/sentencepiece}{github.com/google/sentencepiece}} with a character coverage of 1.0, \textit{nbest} of 1 and \textit{alpha} of 0, and build a vocabulary with tokens occurring at least twice, which results in a shared vocabulary of 9271 tokens. 
+
+
+% ----------------------------------------------------------
+\subsubsection{NMT System}
+\label{subsubsec:landscape-flatness-system}
+
+For this section, we train a Transformer model \citep{vaswani2017_attention} in our own Pytorch-based implementation\footnote{Based on \href{https://github.com/bentrevett/pytorch-seq2seq/tree/master}{github.com/bentrevett/pytorch-seq2seq}.}, and in order to reduce training time, we consider a Transformer with only 3 layers in the encoder and another 3 in the decoder. Additionally, our model consists of 8 attention heads, hidden layer of 256 units, and FFN of 512 units. We use the Adam optimizer \citep{kingma-adam2014}, with beta values of 0.9 and 0.998, dropout rate of 0.1, and a batch size of 90 lines. We use cross-entropy loss. This results in $\sim$12M parameters, compared to the $\sim$50M that Transformer-base models tends to have.\footnote{Transformer-Base models have 6 encoder/decoder layers, 8 attention heads, hidden layer of 512 units, and FFN of 2,048 units.} We train on a single GPU (Nvidia GTX 1080 or RTX 2080) with no gradient accumulation.
+Our implementation is simpler than the one used in Section~\ref{subsec:landscape-interpolation} to better monitor the training algorithm and to be able to modify easily the training method subsequently.
+
+To assess the impact on translation quality of our simple implementation and reduced architecture, we train four different baseline models and compare their scores.
+In particular, we compare values of the constant learning rate 0.0001, 0.0005, and 0.00001, dropout rates 0.1 and 0.3, and varying training times.
+We conclude by training a model with a constant learning rate of 0.0005, which after 50 epochs (in about thirty minutes) obtains development and test scores of 15.38 and 13.16 \textsc{Bleu} points, respectively, with a loss value on the train set of 0.346. % more info on these models on eval_plot.ipynb
+
+Translations are generated with greedy decoding and no model ensembling.  For each model we consider the scores of the checkpoint with the highest development \textsc{Bleu} score \citep{papineni-etal-2002-bleu}, calculated with SacreBLEU \citep{post-2018-call} on detokenized text.\footnote{\href{https://github.com/mjpost/sacrebleu}{github.com/mjpost/sacrebleu} with the signature nrefs:1$|$bs:1000$|$seed:12345$|$case:mixed$|$eff:no $|$tok:13a$|$smooth:exp$|$version:2.0.0.}
+
+For comparison, with a very optimized model, \citet{araabi-monz-2020-optimizing} improve scores on the same dataset from a Transformer-base baseline of 13 \textsc{Bleu} points on the test set to 22, which are comparable to what we also obtain in Chapter~\ref{chapter:eamt-icon} on the same dataset. Furthermore, we note that compared with a Transformer-base model trained with OpenNMT-py \citep{klein-etal-2017-opennmt,klein-etal-2020-opennmt}, our systems train in less than half the amount of time, reaching similar loss values on the train set and development \textsc{Bleu} scores, with only a decrease of $\sim$1.5 \textsc{Bleu} points. 
+
+
+% ----------------------------------------------------------
+\subsubsection{Estimating the Neighborhood}
+\label{subsubsec:landscape-neighborhood}
+
+Given a model $\theta$, we estimate its neighborhood in the loss landscape in the following manner. We define $N=10$ random directions from a point by iterating over all the weight matrices of the point $N$ times, and for each one performing a random perturbation of the weights. This results in models $\theta_{rand_1}, \ldots, \theta_{rand_N}$. Then, we estimate the area between $\theta$ and each of the random directions by the linear interpolation method described in Section~\ref{subsec:landscape-interpolation}.
+
+In particular, we fix \texttt{n\_alphas}$=25$, and interpolate \texttt{n\_alphas} between $\theta$ and each of the random directions. We therefore estimate the neighborhood around $\theta$ as a matrix $\Phi$ of shape ($N$, \texttt{n\_alphas}), such that $(i,j)$ is $(1 - \alpha_j) \cdot \theta + \alpha_j \cdot \theta_{rand_i}$, where $\alpha_j$ is a given value of $\alpha$. In particular, we sample \texttt{n\_alphas} values of $\alpha$ evenly from the interval [0,0.1]. This results in a maximal euclidean distance between $\theta$ and $\theta_{rand_i}$ of $\sim$2000. Since we use a constant learning rate, the average euclidean distance between each epoch during normal training is $\sim$225. This heuristic choice means that our notion of neighborhood comprises the area that would be traveled in approximately eight epochs during normal training. Further empirical testing on different orders of magnitude of the euclidean distance is required to ascertain up to what distance the interpolation method can reliably estimate the immediate neighborhood of a model.
+
+For each set of weights in $\Phi$ we build the model (with the same architecture as $\theta$) and compute its training loss, obtaining a matrix of train losses $\Psi$: the loss neighborhood of $\theta$. We empirically observe near identical values when measuring the training loss over the entire dataset and over a random collection of 10 batches of 90 lines each ($\sim$10\% of the dataset), at only a third of the training time. Overall, computing $\Phi$ and train loss values for each of its models only takes 3.5 minutes on a RTX 2080.
+
+
+% ----------------------------------------------------------
+\subsubsection{Flatness Measures}
+
+We now compare the following methods in order to measure the flatness of the loss landscape of the loss values in $\Psi$.
+
+% \begin{enumerate}
+%     \item Standard deviation (STD): $\sqrt{\frac{1}{M-1}\sum_{x \in \Phi}(x - \overline{x})^2}$, where $x$ is the set of elements in $\Phi$, $\overline{x}$ is the sample mean, and $M$ is the size of the flattened neighborhood $\Phi$.
+%     \item Peak-average ratio (PAR): $\widehat{x} - \overline{x}$, where $\widehat{x}$ is the highest value of the sample.
+%     \item Shannon entropy (ENT): $-\sum_{x\in \Phi}p(x)\text{log}p(x)$
+%     \item Variance drop (VAR): we propose to iteratively compute the variance of the flattened $\Phi$, sorted from highest train loss to lowest, and at each time removing the highest value. Each variance is divided by the median of $\Phi$, and the flatness of $\Phi$ then is the mean of the variances.
+% \end{enumerate}
+
+% When computing $\Phi$, we also compute the euclidean distance between $\theta$ and each model of the models in $\Phi$. We use its inverse to create weights, so that models that are farthest away are less important to the calculation of the flatness of $\Phi$, since the linear interpolation method is less reliable the farthest away it is. This results in a total of eight scores, since we compute each of the metrics with and without weights.
+
+\begin{enumerate}
+    \item Standard deviation (STD): $\sqrt{\frac{1}{M-1}\sum_{i,j}(\Psi_{i,j} - \overline{\Psi})^2}$, where $\overline{\Psi}$ is the average of the loss neighborhood $\Psi$,
+    and $M$ is the number of elements of $\Psi$.
+    \item Peak-average ratio (PAR): $\Psi_{max} - \overline{\Psi}$, where $\Psi_{max}$ is the highest value of $\Psi$, and $\overline{\Psi}$ is the average of $\Psi$.
+    \item Shannon entropy (ENT): $-\sum_{i,j}p(\Psi_{i,j})\text{log}p(\Psi_{i,j}),$ where $p(\Psi_{i,j})$ is the result of normalizing $\Psi$ as $\frac{\Psi_{i,j}}{\sum_{p,q} \Psi_{p,q}}.$
+    \item Variance drop (VAR): we propose to iteratively compute the variance of the flattened $\Psi$, sorted from highest train loss to lowest, and at each time removing the highest value. Each variance is divided by the median of $\Psi$, and the flatness of $\Psi$ then is the mean of the normalized variances.
+\end{enumerate}
+
+When computing $\Phi$, we also compute the Euclidean distance between $\theta$ and each model $\theta'$ in $\Phi$ as follows: $\sum_{l=1}^{L} \sum_{i,j} || \theta_{i,j}^{l}- {\theta'}_{i,j}^{l} ||$, where $L$ is the number of layers in $\theta$. We use its inverse to create weights, so that models that are farthest away are less important to the calculation of the flatness of $\Phi$, since the linear interpolation method is less reliable the farthest away it is. This results in a total of eight scores, since we compute each of the metrics with and without weights.
+
+
+% ----------------------------------------------------------
+\subsubsection{Results}
+
+We present here a selection of the scores obtained from the metrics presented above, computed for 20 epochs, evenly sampled from the total of 50, of the system described in Section~\ref{subsubsec:landscape-flatness-system}.
+
+In particular, in Table~\ref{tab:landscape-pearson-metrics} we show the total Pearson correlation of each metric (with and without weights) with respect to \textsc{Bleu} score on the development set.
+% In Figure~\ref{fig:landscape-heatmap} we show a heatmap of each of them per epoch, also with respect to \textsc{Bleu} score on the development set.
+We can see that our proposed measure of Variance drop, unweighted, is useful to predict generalization score on our system,%, particularly after the first epochs in training.
+which is consistent with our observations on Section~\ref{subsec:landscape-interpolation}. % , which showed that our interpolation-based method for estimating the landscape works better once the model has trained already for some time.
+Similarly, although with less strength, other metrics also show that can be considered to give important information on the generalization ability of a model.
+
+\begin{table}[htb!]
+    \centering
+    \begin{tabular}{r|r}
+        \toprule
+        \textbf{Metric} & \bm{$\rho$} \\
+        \hline
+        Weighted VAR & -0.9085 \\
+        Train Loss & -0.9046 \\
+        Weighted ENT & -0.7439 \\
+        ENT & -0.6149 \\
+        PAR & -0.2031 \\
+        STD & -0.1568 \\
+        Weighted PAR & -0.1289 \\
+        Weighted STD & -0.0818 \\
+        VAR & 0.6200 \\
+        Epoch & 0.7414 \\
+        % Dev \textsc{Bleu} & 1.0000 \\
+        \bottomrule
+    \end{tabular}
+    \caption[Pearson correlation of flatness metrics.]{Pearson correlation of the flatness metrics with \textsc{Bleu} score on the development set, measured each epoch during training for a total of 50 epochs. This indicates that our proposed Variance drop metric (VAR) is useful to predict model generalization, and most neighborhood flatness metrics provide as similar information as the train loss of the model itself.}
+    \label{tab:landscape-pearson-metrics}
+\end{table}
+
+% \begin{figure}[htb!]
+%     \centering
+%     \includegraphics[width=0.99\textwidth]{images/loss_landscape/heatmap_metrics_flatness_newkeys.png}
+%     \caption[Heatmap of flatness metrics.]{Heatmap of the flatness metrics with respect to \textsc{Bleu} score on the development set.}
+%     \label{fig:landscape-heatmap}
+% \end{figure}
+
+
+% Additionally, we will also attempt to visualize this landscape
+
+% - [But check the discussion on keskar and li (section 3) et al regarding how reliable this idea actually is, particularly li et al say that linear interpolation is not as reliable as their method (but they don't use transformers) to map the loss landscape. If so, alternatively, use measures from \href{https://github.com/keskarnitish/large-batch-training}{keskar} or \href{https://github.com/tomgoldstein/loss-landscape}{li et al}? Checking my notes and the paper, Keskar's measure doesn't seem as complicated to implement, but it's not in their git.]
+
+% - [It would be cool to do this with the already trained models from the EAMT paper, comparing the neighborhood of the ``baseline" vs the ``optimized" models.]
+
+
+% ----------------------------------------------------------
+% \subsection{Relation between Regularization, Data Diversity, and Flatness}
+
+% The objectives of this section are: i) does more regularization cause the models to settle in flatter regions (use existing models for this), ii) what is the relation between the diversity (difference) between train and test data $\bigtimes$ flatness around a point $\bigtimes$ amount of regularization of a model [although maybe not this last one, we've checked in the previous section].
+
+% - Do flatter regions generalize better? Draft an experiment (after we have a working flatness measure) to see if flatter regions generalize better. Use already existing models (mainly from EAMT paper and multilingual models).
+
+% - Does the amount of regularization affect distance in landscape? Is it true that lower regularization makes models fall closer to the starting point and more regularization makes them fall farther away? Try to visualize with either baseline/optimized/bilingual/trilingual models or EAMT models. Compare the weight matrices of step n and step n+1 to measure “normal” distance “traveled”, then measure than when applying large reg, this distance increases, and when applying short reg, it decreases.
+
+% - What's the relation between data diversity and the generalization gap? 
+
+% -- Since the argument of the generalization gap relies on the diversity in the data, can we measure this diversity between two datasets to see if our predictions correlate with this measurement? Additionally, for instance, could we show that larger datasets do not have as high a probability to fall on sharper minima because their training is more diverse, by measuring this?
+
+% -- Some measures for data diversity should be searched in the literature, like in the area of domain adaptation, but some I found in Xabier Soto paper: type-token ratio (TTR) (Templin, 1975), Yule I (Yule, 1944), and the measure of textual lexical diversity (MTLD) (McCarthy, 2005), Sentigan?, and also check "How Does Distilled Data Complexity Impact the Quality and Confidence of Non-Autoregressive Machine Translation?", "Understanding Knowledge Distillation in Non-autoregressive Machine Translation",
+
+% -- ``There is no principled system for determining task similarity in translation (Ruder, 2017, An overview of multi-task learning in deep neural networks). While typology is generally a good metric for similarity, lexical overlap and auxiliary dataset size are (individually) more important for machine translation specifically (Lin et al., 2019, Choosing transfer languages for crosslingual learning)."
+
+
+% ====================================================
+\section{Training Weights into Flat Minima} % APB: can you find a more explicit title?
+\label{sec:landscape-training}
+
+In this section we present our strategy to integrate an estimation of the loss landscape into the SGD algorithm to improve training of low-resource NMT systems.
+% Since our method can be divided in two parts, branching and comparison of flat regions, we first introduce the branching algorithm, and then our main method. Furthermore, we introduce two versions of the branching algorithm, one where noise is sourced from random noise in the weights, and one where it comes from the model's learning rate.
+
+% ----------------------------------------------------------
+% \subsection{Branching Part} % with noise and lr
+
+% is this the correct word? see https://en.wikipedia.org/wiki/Branching
+% I can see this https://en.wikipedia.org/wiki/Branch_(computer_science)
+% but maybe you can find a better / non ambiguous term.  "probing" ?
+% Maybe you had this in mind? https://en.wikipedia.org/wiki/Branching_factor
+% ARA: I didn't have any technical meaning of "branching" in mind, I'm using it in the metaphorical sense of "something that extends from a main body" (merriam webster), since from a given theta we get kappa thetas, whose neighborhood we will compare. Do you think that with this explanation it is still ambiguous? Which word to use otherwise? I think the main idea is that we are getting slightly different copies of something, all being sourced from one thing.
+
+% Some issues/questions in the following.
+
+% Regarding Algorithm~\ref{algo:min-noise}, we could also keep more than 1 branch as copy (like beam search).
+% Integrating mini-batches: each branch gets different data, or the same? If each branch gets a different batch, do we need to apply hard regularization to "fall far away"?
+% Does it make sense to interpolate between a theta\_t and a theta\_t1 with an alpha > 1 to substitute the random noise? A very large alpha would move us farther away (branching), whereas a smaller alpha would move us closer (neighborhood). % APB: I don't quite understand the contrast between "branching" and "neighborhood" % ARA: it's just a matter of magniture, as we have seen in the section above, with smaller values of alpha we can estimate the immediate surrounding of a theta (its neighborhood), but we cannot reach meaninful parts of the weight space beyond a certain point; for that we need to actually perform an update, probably (those are the branches; and that's why I have the version of applying the noise directly on the weights, and the version on applying the noise from the lr, because I doubt the noise on the weights directly will work). -> maybe we can discuss in person too.
+
+
+% \begin{algorithm}[htb!]
+
+%     \SetKwInput{Require}{Require}
+%     \SetKwInOut{Return}{Return}
+%     \SetAlgoLined
+    
+%     \Require{Training set $\mathcal{D} \coloneqq \cup_{i=1}^{n} \{(\bm{x}_i, \bm{y}_i)\}$, training  steps $s$, learning rate schedule $\eta_{1}, \ldots, \eta_{s}$, batch size $|\mathcal{B}|$, loss function $L$, nb of branches $\kappa > 0$}
+    
+%     $\bm{\theta} \gets 0$\; % \hfill \{Initialize weights\}
+    
+%     \For{$t \gets 1, \ldots, s$}
+%         {
+%         Sample a mini-batch $\mathcal{B}$ from $\mathcal{D}$\;
+        
+%         Random noise (e.g.~dropout) $\kappa$ copies of $\bm{\theta}_{t}$: $\{\bm{\theta}_{t}^{(1)}, \ldots, \bm{\theta}_{t}^{(\kappa)}\}$\;
+        
+%         $\bm{\theta}_{t}^{\text{best}} \gets \bm{\theta}_{t}^{\argmin_{j} L_{\mathcal{B}}(\bm{\theta}_{t}^{(j)})}$\; % \hfill \{Draw best $\bm{\theta}_{t}$\}
+        
+%         $\bm{g} \gets \nabla_{\bm{\theta}_{t}^{\text{best}}} L_{\mathcal{B}}(\bm{\theta}_{t}^{\text{best}})$\; % \hfill \{Compute gradient for model w/ lowest loss\}
+        
+%         $ \bm{\theta}_{t+1} \gets \bm{\theta}_{t}^{\text{best}} - \eta_{t} \bm{g} $\; % \hfill \{Apply update\}
+        
+%         $t \gets t + 1$\;
+%         }
+
+%     \Return{$\bm{\theta}_{t}$}
+%     \caption{Branching - only min loss (reg=noise)}
+%     \label{algo:min-noise}
+% \end{algorithm}
+
+
+
+% \begin{algorithm}[htb!]
+
+%     \SetKwInput{Require}{Require}
+%     \SetKwInOut{Return}{Return}
+%     \SetAlgoLined
+
+%     \Require{Training set $\mathcal{D} \coloneqq \cup_{i=1}^{n} \{(\bm{x}_i, \bm{y}_i)\}$, training  steps $s$, batch size $|\mathcal{B}|$, loss function $L$, nb of branches $\kappa > 0$, learning rate minimal and maximal values $\eta_{a}, \eta_{b}$}
+    
+%     $\bm{\theta} \gets 0$\; % \hfill \{Initialize weights\}
+    
+%     \For{$t \gets 1, \ldots, s$}
+%         {
+%         Sample a mini-batch $\mathcal{B}$ from $\mathcal{D}$\;
+        
+%         $ \bm{g} \gets \nabla_{\bm{\theta}_{t}} L_{\mathcal{B}}(\bm{\theta}_{t}) $\;% \hfill \{Compute gradient\}
+    
+%         Draw $\{\eta_{t}^{(1)}, \ldots, \eta_{t}^{(\kappa)}\}$: $\eta_{a} < \eta_{t}^{(i)} < \eta_{b}$\;% \hfill \{Maximizing distance between each individually or clusters; lower values as training progresses?\}
+        
+%         $\{ \bm{\theta}_{t}^{(j)} \mid \bm{\theta}_{t} - \eta_{t}^{(j)} \bm{g}) \}$\; % \hfill \{Apply updates\}
+
+%         $\bm{\theta}_{t+1} \gets \bm{\theta}_{t}^{\argmin_{j} L_{\mathcal{B}}(\bm{\theta}_{t}^{(j)})}$\; % \hfill \{Draw best $\bm{\theta}_{t}$\} % \hfill \{Does it make sense to evaluate them on the same mini-batch??\}
+        
+%         $t \gets t + 1$\;
+%         }
+%     \Return{$\bm{\theta}_{t}$}
+
+% \caption{Branching - only min loss (reg=lr)}
+% \label{algo:min-lr}
+% \end{algorithm}
+
+
+% ----------------------------------------------------------
+% \subsection{Main Method} % branching and flatness
+
+% Some issues/questions in the following.
+
+% Integrating mini-batches: each model in each neighborhood gets different data or the same? 
+% Compare generalization gap and flatness for each neighborhood. Do the flatter regions generalize better?
+
+% APB: again, the last question is a "raccourci de langage" (regions cannot generalize!), which should be explicitated, e.g. "Do models with parameters located in flatter regions of the loss landscape generalize better?"
+
+
+% \begin{algorithm}[htb!] % ARA: turn this algo into text form, itemized with extended explanations
+
+%     \SetKwInput{Require}{Require}
+%     \SetKwInOut{Return}{Return}
+%     \SetAlgoLined
+
+%     \Require{Training set $\mathcal{D} \coloneqq \cup_{i=1}^{n} \{(\bm{x}_i, \bm{y}_i)\}$, training  steps $s$, learning rate schedule $\eta_{1}, \ldots, \eta_{s}$, batch size $|\mathcal{B}|$, loss function $L$, nb of branches $\kappa > 0$, size of neighborhood $\phi$}
+    
+%     $\bm{\theta} \gets 0$\; % \hfill \{Initialize weights\}
+    
+%     \For{$t \gets 1, \ldots, s$}
+%         {
+%         Sample a mini-batch $\mathcal{B}$ from $\mathcal{D}$\;
+        
+%         \textbf{Strong} random noise (e.g.~dropout) $\kappa$ copies of $\bm{\theta}_{t}$ $\{\bm{\theta}_{t}^{(1)}, \ldots, \bm{\theta}_{t}^{(\kappa)}\}$\;
+        
+%         \textbf{Weak} random noise (e.g.~dropout) $\phi$ copies of each branch $\{\bm{\theta}_{t}^{(i, 1)}, \ldots, \bm{\theta}_{t}^{(i, \phi)}\} \text{ for } \bm{\theta}_{t}^{(i)} \in \{\bm{\theta}_{t}^{(1)}, \ldots, \bm{\theta}_{t}^{(\kappa)}\}$\;
+        
+%         Get loss value for each element in each neighborhood and each branch: $L_{\mathcal{B}}(\bm{\theta}_{t}^{(1, 1)}), \ldots, L_{\mathcal{B}}(\bm{\theta}_{t}^{(\kappa, \phi)}),$ % \hfill \{Does it make sense to use only 1 mini-batch here?\}
+%         % 
+%         obtaining a matrix of losses (rows=neighborhoods, cols = branches) $$\underset{\kappa \times \phi}{\mathrm{\Omega}} \gets \begin{pmatrix}
+%                             L^{(1,1)} & \cdots & L^{(1,\phi)} \\
+%                             \vdots & \ddots & \vdots  \\
+%                             L^{(\kappa, 1)} & \cdots & L^{(\kappa, \phi)} 
+%                             \end{pmatrix}\;$$
+                            
+%         Get $\bm{\theta}_{t}^{\text{best}}$ by measuring flatness (e.g. entropy) and lower loss in $\Omega$\;
+        
+%         % ARA: Does it make sense here to get the gradient of theta_best and apply learning rate to it? Think it over!
+        
+%         $ \bm{\theta}_{t+1} \gets \bm{\theta}_{t}^{\text{best}}$\; % \hfill \{Apply update\}
+        
+%         $t \gets t + 1$\;
+%         }
+
+% \caption{Branching - flatness (reg=noise)}
+% \label{algo:flat-noise}
+% \end{algorithm}
+
+Given a training set $\mathcal{D} \coloneqq \cup_{i=1}^{n} \{(\bm{x}_i, \bm{y}_i)\}$, training  steps $s$, learning rate schedule $\eta_{1}, \ldots, \eta_{s}$, batch size $|\mathcal{B}|$ and loss function $L$, we add the following \hp: a number of training branches $\kappa > 0$ a number of local random directions $N > 0$, and the amount of interpolated models \texttt{n\_alphas}$ > 0$, which results in a neighborhood of size $N \times \texttt{n\_alphas}$. We propose the following, for each step $t$ on regular intervals:
+
+\begin{enumerate}
+    \item Sample a mini-batch $\mathcal{B}$ from $\mathcal{D}$.
+    
+    % this should be far enough apart to be different neighborhoods
+    \item Draw $\kappa$ models $\theta_t^{(1)}, \ldots, \theta_t^{(\kappa)}$ from $\theta_t$, by training on microbatches with high regularization. The objective of this is to store simultaneously various candidates for $\theta_t+1$, branching from $\theta_t$, that are far enough apart in the weight space that they can be considered to inhabit different neighborhoods. 
+
+    % each of this is a neighborhood
+    \item In order to cost-efficiently estimate the neighborhood of each of the $\kappa$ branches, for each of them $N$ copies are created of of $\theta_t^{(i)}$, resulting in $\theta_{t_{rand_1}}^{(i)}, \ldots, \theta_{t_{rand_N}}^{(i)}$, as explained in Section~\ref{subsubsec:landscape-neighborhood}.
+    
+    \item For each direction $\theta_{t_{rand_i}}^{(i)}$, we compute \texttt{n\_alphas} models by $(1 - \alpha) \cdot \theta_{t}^{(i)} + \alpha \cdot \theta_{t_{rand_N}}^{(i)}$. We sample \texttt{n\_alphas} values of $\alpha$ evenly from the interval [0,0.1], as detailed in Section~\ref{subsubsec:landscape-neighborhood}. This results in the estimated neighborhood of $\theta_{t}^{(i)}$, a matrix of models of size $N \times \texttt{n\_alphas}$.
+    
+    \item For each estimated neighborhood, training losses are computed with a small amount of batches, and their flatness is measured with a metric presented in Section~\ref{subsubsec:landscape-neighborhood}.
+    
+    \item $\theta_{t+1}$ is defined as the model in $\theta_{t_{rand_1}}^{(i)}, \ldots, \theta_{t_{rand_N}}^{(i)}$ with the lowest value of the mean of its loss and the flatness of its neighborhood.
+\end{enumerate}
+
+% \begin{enumerate}
+%     \item Sample a mini-batch $\mathcal{B}$ from $\mathcal{D}$.
+    
+%     % this should be far enough apart to be different neighborhoods
+%     \item Draw $\kappa$ models $\theta_t^{1}, \ldots, \theta_t^{\kappa}$ from $\theta_t$, by training on microbatches with high regularization. The objective of this is to store simultaneously various candidates for $\theta_t+1$, branching from $\theta_t$, that are far enough apart in the weight space that they can be considered to inhabit different neighborhoods. 
+
+%     % each of this is a neighborhood
+%     \item In order to cost-efficiently estimate the neighborhood of each of the $\kappa$ branches, for each of them $N$ copies are created of of $\theta_t^{i}$, resulting in $\theta_{t}^{i^{rand_1}}, \ldots, \theta_{t}^{i^{rand_N}}$, as explained in Section~\ref{subsubsec:landscape-neighborhood}.
+%     \item For each direction $\theta_{t}^{i^{rand_i}}$, we compute \texttt{n\_alphas} models by $\alpha\theta_{t}^i + (1-\alpha)\theta_{t}^{i^{rand_N}}$. We sample \texttt{n\_alphas} values of $\alpha$ evenly from the interval [0,0.1], as detailed in Section~\ref{subsubsec:landscape-neighborhood}. This results in the estimated neighborhood of $\theta_{t}^{i}$, a matrix of models of size $N \times \texttt{n\_alphas}$.
+%     \item For each estimated neighborhood, training losses are computed with a small amount of batches, and their flatness is measured with a metric presented in Section~\ref{subsubsec:landscape-neighborhood}.
+%     \item $\theta_{t+1}$ is defined as the model in $\theta_{t}^{i^{rand_1}}, \ldots, \theta_{t}^{i^{rand_N}}$ with the lowest value of the mean of its loss and the flatness of its neighborhood.
+% \end{enumerate}
+
+
+% ====================================================
+\section{Conclusion and Perspectives}
+\label{sec:landscape-conclusion}
+
+In this chapter we have presented evidence that shows that linear interpolation is enough to estimate the loss landscape of a model. We have also provided evidence that at different points in training, a well-regularized model settles on different-looking regions of the landscape, which affects the precision of the interpolation method. We have proposed a cost-effective method to estimate the immediate neighborhood of a model in the loss landscape, as well as empirical demonstration of several metrics to measure its flatness for a normally-trained model. Finally, we have also proposed a solution to integrate this estimation into standard training, which at some computational cost, would help particularly low-resource NMT models to settle into flatter regions of the loss landscape, hence improving their generalization abilities.
+
+We conclude by observing that empirical testing of the loss-landscape-aware SGD algorithm will require extensive future experiments. Additionally, more theoretical results stemming from our neighborhood-estimation method should also be studied experimentally, namely to find out whether models trained with different amounts of regularization settle on regions of the loss landscape with different flatness values, and whether a connection can be quantified between flatness and generalization ability of a model, by comparing how models settled on regions with different flatness values perform on a set of unseen datasets, ranked on similarity to the training set used to train the models.

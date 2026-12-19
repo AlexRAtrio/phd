@@ -1,0 +1,497 @@
+\cleardoublepage
+\chapter[Fixed-Scheduled Multitask Training]{Fixed-Scheduled Multitask Training\footnote{This work was performed in collaboration with Gabriel Luthier, Axel Fahy, and Giorgos Vernikos and published in \citet{atrio-etal-2021-iict}. I was responsible for the design of the baseline system and the design and implementation of the contrastive system.}}
+\label{chapter:wmt21}
+
+In this chapter, we present the systems submitted by our team from the Institute of ICT at HEIG-VD to the Unsupervised MT and Very Low Resource Supervised MT task at WMT 2021 \citep{libovicky-fraser-2021-findings}.  We first study the improvements brought to a baseline system by techniques such as back-translation and initialization from a parent model. We find that both techniques are beneficial and suffice to reach performance that compares with more sophisticated systems from the 2020 task.  We then present the application of this system to the 2021 task for low-resource supervised Upper Sorbian (HSB) to German translation, in both directions. Finally, we present a contrastive system for HSB-DE in both directions, and for unsupervised German to Lower Sorbian (DSB) translation, which uses multi-task training with various training schedules to improve over the baseline.
+
+% = = = = = = = = = = = = = = = = = = = = = = = = = = =
+\section{Introduction}
+\label{sec:wmt21-intro}
+
+In this study, we present the systems submitted to the WMT 2021 task on Unsupervised MT and Very Low Resource Supervised MT.  We first build a series of baseline systems, driven mostly by considerations of simplicity, trained on data from the 2020 edition of the task, for translation between Upper Sorbian (HSB) and German (DE).  These systems, described in Section~\ref{sec:wmt21-baseline-2020}, enable us to quantify the merits of using additional back-translated data \citep{sennrich-etal-2016-improving} and of initializing the system for a low-resource pair with parameters learned on a high-resource pair (same target language and related source language).
+
+The systems described above serve as the basis for our submitted to the shared task, for DE$\rightarrow$HSB and HSB$\rightarrow$DE, presented in Section~\ref{sec:wmt21-baseline-2021}, which improves upon our 2020 baseline with the addition of more parallel data, and achieves competitive performance with the use of back-translation and parent-initialization only.  However, this approach does not lead to an effective baseline for unsupervised German to Lower Sorbian (DSB) translation (Section~\ref{sec:wmt21-baseline-dsb}).  In Section~\ref{sec:wmt21-contrastive}, we present experiments with a contrastive system that implements multi-task learning, with several schedules, in which denoising tasks together with translation are presented to the systems in increasing order of complexity, leading to more robust HSB$\leftrightarrow$DE systems, together with a strategy of diverse ensembling.  We also use our DE$\rightarrow$HSB system to initialize a multi-task DE$\rightarrow$DSB system for the unsupervised task, although in this case the performance is not competitive.  
+
+% = = = = = = = = = = = = = = = = = = = = = = = = = = =
+\section{Related Work}
+\label{sec:wmt21-sota}
+
+Generally, as illustrated in Figure~\ref{fig:sota-scheduling-diagram}, there are three main components to scheduling of tasks: a difficulty measurer, which provides a quantified measure of the complexity of a task, a scheduler, which determines on what a step will be trained on, and a batcher, which determines how the samples of potentially different tasks will be assembled.
+In the following we provide a general summary for each of these concepts, and refer to Table~\ref{tab:sota-scheduling-taxonomy} for the specific literature.
+
+\begin{figure}[ht]
+    \centering \offinterlineskip
+    \includegraphics[width=1\textwidth]{images/related-work/scheduling.drawio.png}
+    \caption{Abstract structure of adaptive scheduling.}
+    \label{fig:sota-scheduling-diagram}
+\end{figure}
+
+A difficulty measurer can be static, i.e.\ determined before the multitask model starts training. This in itself can be a simple heuristic such as considering long samples as more complex than shorter ones, or it can rely on some pre-trained model. Alternatively, the complexity of a sample or task can be calculated during training, that is, dynamically, typically using some measure of the performance of the model at a given point during its regime.
+
+A scheduler can be explicit (determining which examples can be sampled by the batcher to train on) or implicit (assigning different weights to examples that can be trained on). Each can be static or dynamic as well, and can range from simple methods such as a linear schedule over the total amount of training steps to scaling the gradients of samples or tasks based on the model's performance. Dynamic scheduling methods are sometimes called competence or self-pacing.
+
+A batcher can be continuous if there is no intra-classification among samples or discrete otherwise. If it is continuous it typically samples examples based on length (the standard too outside of scheduled multitasking), and if it is discrete it may do so according to classifications based on task, linguistic features, or otherwise. Discrete batching can be called sharding.
+
+\addtolength{\tabcolsep}{6pt}    
+\begin{table}[ht]
+\centering
+    \begin{tabular}{|ll|}
+    \hline
+    \rowcolor{lightblue}
+    \multicolumn{2}{|c|}{\textbf{Difficulty measurer: Static}} \\
+    \rowcolor{lightblue}
+    Heuristics (length, frequencies, etc.) & \citet{kocmi-bojar-2017-curriculum} \\
+    \rowcolor{lightblue}
+     & \citet{platanios2019competence} \\
+    \rowcolor{lightblue}
+    Linguistic features (parsing depth, etc.) & \citet{kocmi-bojar-2017-curriculum} \\
+    \rowcolor{lightblue}
+    Pre-trained model & \citet{lu2021exploiting} \\
+    \rowcolor{lightblue}
+    Filtering (Moore-Lewis, etc.) & \citet{zhang-etal-2019-curriculum} \\
+    \rowcolor{lightblue}
+    \multicolumn{2}{|c|}{\textbf{Difficulty measurer: Dynamic}} \\
+    \rowcolor{lightblue}
+    Loss (absolute) & \citet{zaremoodi-haffari-2019-adaptively} \\
+    \rowcolor{lightblue}
+    Decline of loss (relative) & \citet{xu-etal-2020-dynamic} \\
+    \rowcolor{lightblue}
+    Variance over M runs (dropout, etc.) & \citet{wan-etal-2020-self} \\
+    \rowcolor{lightblue}
+    \hline
+    
+    \rowcolor{lightpink}
+    \multicolumn{2}{|c|}{\textbf{Scheduler: Static}} \\
+    \rowcolor{lightpink}
+    \{Steps, epochs, etc.\} $\bigtimes$ \{Linear, sqrt, etc.\} & \citet{platanios2019competence} \\
+    \rowcolor{lightpink}
+    Boosting or replacing & \citet{zhang2018empirical} \\
+    \rowcolor{lightpink}
+    \multicolumn{2}{|c|}{\textbf{Scheduler: Dynamic}} \\
+    \rowcolor{lightpink}
+    \rowcolor{lightpink}
+    Current vs.\ pre-trained & \citet{xu-etal-2020-dynamic, jean2019adaptive} \\
+    \rowcolor{lightpink}
+    Weighted loss & \citet{zaremoodi-haffari-2019-adaptively} \\
+    \rowcolor{lightpink}
+     & \citet{gan-etal-2021-self, wan-etal-2020-self} \\
+    \rowcolor{lightpink}
+    Scaled gradients or learning rate & \citet{jean2019adaptive} \\
+    \rowcolor{lightpink}
+    \hline
+    
+    \rowcolor{lightyellow}
+    \multicolumn{2}{|c|}{\textbf{Batcher: Continuous}} \\
+    \rowcolor{lightyellow}
+    By length & \citet{kocmi-bojar-2017-curriculum} \\
+    \rowcolor{lightyellow}
+    By difficulty & \citet{xu-etal-2020-dynamic} \\
+    \rowcolor{lightyellow}
+    \multicolumn{2}{|c|}{\textbf{Batcher: Discrete}} \\
+    \rowcolor{lightyellow}
+    \rowcolor{lightyellow}
+    By difficulty & \citet{zhang2018empirical} \\
+    \rowcolor{lightyellow}
+    By features & \citet{kocmi-bojar-2017-curriculum} \\
+    \rowcolor{lightyellow}
+    \rowcolor{white}
+    \hline
+    
+    \end{tabular}
+    \caption[Main options for adaptive scheduling / curriculum learning]{Main options for adaptive scheduling / curriculum learning. Certain methods, like genetic meta-learning, are not represented here, which intends to be a more tailored view of standard methods in NLP. 
+    For a more detailed taxonomy, see recent surveys by \citet{wang2021survey, soviany2021curriculum}. % so, how much is our review relying on them? % ARA: not that much, actually, I read most of the papers in the table before these reviews
+    }
+    \label{tab:sota-scheduling-taxonomy}
+\end{table}
+\addtolength{\tabcolsep}{1pt}
+
+\citet{wang-etal-2020-multi} train on a bitext machine translation task and two auxiliary tasks (masked LM and denoising auto-encoding), and present two dynamic schedules: a dynamic sampling of tasks with a temperature-based scheduler based on epochs, and a dynamic noising ratio based on steps, to increase the difficulty of the auxiliary tasks. They observe improvements particularly on low-resource languages.
+% 
+\citet{liu-etal-2020-norm} propose to use the sum of the norm of the token embeddings of a sample as a difficulty measurer, and the source embedding of the NMT model at a given step as a competence measure (to filter out examples from sampling). They also present a weighting formula from the two measures in order to not over-sample easy examples. They observe improvements in quality and training time on high-resource datasets.
+
+In Section~\ref{sec:dyn-sota} we present more related work, specifically regarding data balancing for multilingual and adaptive NMT.
+
+% = = = = = = = = = = = = = = = = = = = = = = = = = = =
+\section{Datasets}
+\label{sec:wmt21-datasets}
+
+We use various Upper Sorbian datasets from the 2020 edition of the task, and additional WMT data, as presented in Table~\ref{tab:wmt21-data}, and previously in Chapter~\ref{chapter:simplified-pipeline}. 
+The monolingual HSB data from 2020 comes from three sources: {\tt sorbian\_institute\_monolingual} consists of a mix of high- and medium-quality HSB data provided by the Sorbian Institute;
+{\tt witaj\_monolingual} consists of high-quality HSB data from the Witaj Sprachzentrum;
+finally, {\tt web\_monolingual} consists of web-scraped noisier HSB data gathered by 
+the Center for Information and Language Processing from LMU Munich
+\citep{fraser-2020-findings}.
+We kept from all datasets only sentences that have strictly more than 2 and strictly fewer than 301 words.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{l>{\footnotesize}Dr>{\footnotesize}Er>{\footnotesize}E}
+\hline
+\rowcolor{white}
+\textbf{Dataset} & \normalsize{\textbf{Lang.}} & \multicolumn{2}{c}{\bf Before filtering} & \multicolumn{2}{c}{\bf After filtering} \\
+ & & sentences & words & sentences & words \\
+\hline
+Sorbian Institute Mono. & HSB  &   339,822 &          5,044,079 &  339,822 &         5,044,079 \\
+Web Monolingual   & HSB &   121,003 &          1,661,898 &  115,632 &         1,651,154 \\
+Witaj Monolingual & HSB &   222,027 &          2,672,255 &  215,370 &         2,660,805 \\
+Europarl v8          & DE & 2,234,583 &         48,430,884 & 2,186,477 &        48,347,698 \\
+JW300             & DE & 2,366,722 &         34,782,112 & 2,182,801 &        34,519,064 \\
+News Commentary v15   & DE &   422,009 &          8,942,517 &  409,955 &         8,939,335 \\
+\hline
+Europarl v8 CS-DE    & CS &   568,589 &         11,571,876 &  562,716 &        11,561,049 \\
+Europarl v8 CS-DE    & DE &   =       &         13,098,638 &  =       &        13,086,320 \\
+JW300 CS-DE       & CS & 1,052,338 &         13,579,350 &  982,034 &        13,435,536 \\
+JW300 CS-DE       & DE & =         &         15,133,882 &  =       &        14,992,424 \\
+News Comm. v13 CS-DE & CS &   174,789 &      3,486,672 &  172,987 &         3,479,819 \\
+News Comm. v13 CS-DE & DE &   = &          3,751,102 &  = &         3,746,708 \\
+WMT 2020 HSB-DE Train   & DE &    60,000 &            724,572 &   59,030 &           722,076 \\
+WMT 2020 HSB-DE Train   & HSB &    =      &            639,740 &   =    &           637,883 \\
+WMT 2021 HSB-DE Train   & DE &    87,521 &          1,251,339   &   87,502 &         1,251,287   \\
+WMT 2021 HSB-DE Train   & HSB &    =      &            1,094,421 &   =    &           1,094,375 \\
+\hline
+\end{tabular}
+\caption[Monolingual and parallel corpora]{Monolingual and parallel corpora with their languages and numbers of lines (sentences) and words, before and after filtering by length (keeping sentences with more than 2 and fewer than 301 words).}
+\label{tab:wmt21-data}
+\end{table}
+
+
+% = = = = = = = = = = = = = = = = = = = = = = = = = = =
+\section{Baseline HSB\texorpdfstring{$\rightarrow$}{ to }DE System on 2020 Data}
+\label{sec:wmt21-baseline-2020}
+
+\subsection{Subword Vocabulary}
+
+For the HSB$\rightarrow$DE system, we use CS$\rightarrow$DE initialization in several experiments, because Czech (CS) is a high-resource language and close neighbor to Upper Sorbian.  Therefore, we create a tri-lingual shared subword vocabulary (CS, DE, HSB) using the Unigram LM model \citep{Kudo2018-xx} as implemented in SentencePiece.\footnote{\href{https://github.com/google/sentencepiece}{https://github.com/google/sentencepiece} (v. 0.1.95)} 
+We apply 32,000 merges and the other parameters of SentencePiece are kept to default values.
+We obtain 600k sentences of HSB data from {\tt sorbian\_institute\_monolingual}, {\tt witaj\_monolingual} and {\tt train.hsb-de}, the latter being the HSB side of the 2020 training data.  We do not use {\tt web\_monolingual} as it appears to be noisy, due to the collection process.  For CS and DE, 600k sentences are selected randomly from the monolingual corpora listed in Table~\ref{tab:wmt21-data}.  The vocabulary generated by SentencePiece is converted from log probabilities to frequencies using the {\tt spm\_to\_vocab.py} tool from the OpenNMT-py toolkit.  Using a common SentencePiece model for the three languages is not obligatory, but appeared to improve the performance by 2-3 BLEU points in most cases.
+
+
+\subsection{System Parameters and Results}
+
+We use OpenNMT-py~\citep{klein-etal-2017-opennmt} for our experiments.\footnote{\href{https://github.com/OpenNMT/OpenNMT-py}{https://github.com/OpenNMT/OpenNMT-py} (v. 2.0.1)} 
+We start with Transformer-Base \citep{vaswani2017_attention} (78M parameters) but also experiment with Transformer-Big (245M parameters), with their main parameters described in Table~\ref{tab:wmt21-architectures}.  We apply the same regularization and optimization procedures to the two models.  We accumulate gradients over 2 batches and train on 2 GPUs, with a \texttt{batch\_size} of 1k for Base and and 2k for Big. We use the ``noam'' learning rate schedule \citep{vaswani2017_attention} with its values at each step multiplied by two, and 8k warmup steps. We evaluate and save checkpoints every 5k steps. Final translations are generated with a beam width of 5, ensembling the last two checkpoints in these experiments.  We report BLEU scores \citep{papineni-etal-2002-bleu} obtained with SacreBLEU \citep{post-2018-call} on detokenized text. 
+
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{lrrrrrr}
+\hline
+     & \textit{N} & \textit{h} & \textit{d}\textsubscript{model} & \textit{d}\textsubscript{ff} & \textit{P}\textsubscript{drop} & steps \\ \hline
+Base & 6          & 8          & 512              & 2048          & 0.1              & 60k            \\
+Big  & 6          & 16         & 1024             & 4096          & 0.3              & 100k           \\ 
+\hline
+\end{tabular}
+\caption[Parameters of the two Transformer models]{Parameters of the two Transformer models used in our experiments. Other parameters are set to the default values of the OpenNMT-py toolkit.}
+\label{tab:wmt21-architectures}
+\end{table}
+
+
+\subsection{Use of Back-translated Data}
+
+The first HSB$\rightarrow$DE system we trained, for comparison purposes, used only the HSB/DE parallel data provided for the WMT 2020 Low-Resource task.  Its BLEU scores are 47.98 on the `dev' set ({\tt devel.hsb-de}) and 41.22 on the `devtest' set ({\tt devel\_test.hsb-de}) after 60k steps of training (first line of Table~\ref{tab:wmt21-baselines_scores}).  The already high BLEU scores that are reached, compared to scores generally observed on high-resource language pairs, indicate that the `dev' and `devtest' sets are probably quite similar to the training data.
+
+We obtain additional training data through back-translation \citep{sennrich-etal-2016-improving} of widely available monolingual German data.  To this end, we train a DE$\rightarrow$HSB model on the same parallel corpus as above, which reaches BLEU scores of 45.23 / 40.62 respectively on `dev' and `devtest'.  Using this model, we translate News Commentary V15 from German into Upper Sorbian.  The resulting pseudo-parallel data (noisy on the HSB side) is used in addition to the initial data for training a new HSB$\rightarrow$DE model, which reaches a score of 52.91 / 44.39  (second line of Table~\ref{tab:wmt21-baselines_scores}).  The improvement of this single enrichment with imperfect data of the initial low-resource system thus exceeds 4 BLEU points.
+
+
+\subsection{Initialization with Parameters from a High-Resource Pair}
+
+The second technique we use for improvement is transfer from a high-resource pair \citep{zoph-etal-2016-transfer, kocmi-bojar-2018-trivial},  i.e.\ initialization with parameters from an MT system trained on such a pair.  As Upper Sorbian has many similarities with Czech, which is a high-resource language, we initialize the HSB-DE model with the parameters of a model trained for CS$\rightarrow$DE, then train it with the same data as in the previous subsection.  Firstly, the CS$\rightarrow$DE model is trained using Europarl and News Commentary, and reaches a BLEU score of 27.13 on a sample test set extracted from these two corpora. 
+
+The resulting HSB$\rightarrow$DE system reaches BLEU scores of 55.99 / 47.53, a further increase of about 3 BLEU points  (third line of Table~\ref{tab:wmt21-baselines_scores}).  The use of an even larger dataset further improves performance: the addition of the JW300 corpus \citep{agic-vulic-2019-jw300} to the CS$\rightarrow$DE training data increases BLEU by half a point (56.5 on `dev').  The rather small increase could be attributed to the large difference in domains between JW300 and the HSB/DE data.
+
+Since back-translation can provide very large amounts of data, we also trained a Transformer Big (with the parameters shown in Table~\ref{tab:wmt21-architectures}) with the addition of the monolingual German corpora of Europarl and JW300 backtranslated into Upper Sorbian.  This model reaches 58.08 / 49.99 BLEU points respectively on `dev' and `devtest', improving performance by more than 1.5 BLEU points. This is currently our best baseline model for HSB$\rightarrow$DE, obtained with two simple augmentation techniques only.
+
+We can compare this score with three of the highest-scoring systems on the 2020 HSB$\rightarrow$DE `devtest' set, noting some of the differences between them and our baseline. \citet{scherrer-etal-2020-university} achieved a BLEU score of 56.9 using back-translation and bilingual pre-training with CS$\rightarrow$DE, but also scheduled multitask with several monolingual and multilingual tasks. \citet{knowles-etal-2020-nrc-systems} achieved a BLEU score of 58.9 using iterative back-translation, multiplication of the HSB data for BPE training, and character- and word-level lexical modifications of Czech to make it more similar to Upper Sorbian. \citet{libovicky-etal-2020-lmu} achieved a score of 56.0 with much larger corpora for back-translation and CS$\rightarrow$DE pre-training (14M lines) and the use of an unsupervised CS$\rightarrow$HSB system to translate the CS side of the DE/CS parallel data into HSB.
+
+
+% \begin{table}[ht]
+% \centering
+% \scriptsize
+% \begin{tabular}{>{\footnotesize}l|ll|ll}
+% \hline
+% \textbf{\normalsize{System}} & \multicolumn{2}{c|}{\bf HSB$\rightarrow$DE} & \multicolumn{2}{c}{\bf DE$\rightarrow$HSB}\\
+%  & dev & devtest & dev  & devtest  \\ 
+% \hline
+% 1. Transformer-Base, 2020 parallel data      & 47.98 & 41.22 & 45.23 & 40.62  \\
+% 2. Add back-translated data to \#1      & 52.91 \textit{\small (+4.93)} & 44.39 \textit{\small (+3.17)} & 51.00 \textit{\small (+5.77)} & 43.23 \textit{\small (+2.61)} \\
+% 3. Initialize \#2 with high-resource pair & 55.99 \textit{\small (+3.08)} & 47.53 \textit{\small (+3.14)} & -- & --  \\
+% 4. Transformer-Big with \#3 & 58.08 \textit{\small (+2.09)} & 49.99 \textit{\small (+2.46)} & -- & -- \\
+% \hdashline
+% 5. Add 2021 parallel data to \#4      & 59.29 \textit{\small (+1.21)} & 51.86 \textit{\small (+1.87)} & 57.22 \textit{\small (+6.22)} & 49.95 \textit{\small (+6.72)} \\ % we don't we have results for DE->HSB #3 and #4
+% \hline
+% \end{tabular}
+% \caption[Scores of our 2020 and 2021 baseline systems]{Scores of our 2020 (1--4) and 2021 (5) baseline systems, with absolute improvements brought by each additional technique or data set.}
+% \label{tab:wmt21-baselines_scores}
+% \end{table}
+
+\begin{table}[ht]
+\centering
+\normalsize
+\begin{tabular}{l|lF|lF}
+\hline
+\textbf{System} & \multicolumn{2}{c|}{\bf HSB$\rightarrow$DE} & \multicolumn{2}{c}{\bf DE$\rightarrow$HSB}\\
+ & dev & devtest & dev  & devtest  \\ 
+\hline
+1. Transformer-Base, 2020 parallel data   & 47.98 & 41.22 & 45.23 & 40.62  \\
+\ \    & & & & \\
+\hline
+2. Add back-translated data to \#1      & 52.91  & 44.39  & 51.00  & 43.23  \\
+\ \  & \textit{\footnotesize (+4.93)} & \textit{\footnotesize (+3.17)} & \textit{\footnotesize (+5.77)} & \textit{\footnotesize (+2.61)} \\
+\hline
+3. Initialize \#2 with high-resource pair & 55.99  & 47.53  & -- & --  \\
+\ \   & \textit{\footnotesize (+3.08)} & \textit{\footnotesize (+3.14)} &  & \\
+\hline
+4. Transformer-Big with \#3 & 58.08  & 49.99  & -- & -- \\
+\ \  & \textit{\footnotesize (+2.09)} & \textit{\footnotesize (+2.46)} & & \\
+\hdashline
+5. Add 2021 parallel data to \#4      & 59.29  & 51.86  & 57.22  & 49.95  \\ 
+\ \  & \textit{\footnotesize (+1.21)} & \textit{\footnotesize (+1.87)} & \textit{\footnotesize (+6.22)} & \textit{\footnotesize (+6.72)} \\
+\hline
+\end{tabular}
+\caption[Scores of our 2020 and 2021 baseline systems]{Scores of our 2020 (1--4) and 2021 (5) baseline systems, with absolute improvements brought by each additional technique or data set.}
+\label{tab:wmt21-baselines_scores}
+\end{table}
+
+\subsection{Initialization with Parameters from Other High-Resource Pairs}
+
+We studied the role of the closeness between Upper Sorbian and the high-resource source language used for initialization, by reproducing the above initialization experiments (CS$\rightarrow$DE) with Polish and French instead of Czech.  Polish is a West Slavic language just as Czech and Upper Sorbian, although geographically more remote, whereas French is a Romance language: we thus expected the former to outperform the latter. To keep training time more manageable, we used a Transformer-Base, and trained the parent model on Europarl and JW300, because News Commentary is not available for Polish.  For each experiment we build a different tri-lingual SentencePiece model trained with 600k sentences per language.
+
+The use of the PL$\rightarrow$DE model (with a 22.33 BLEU score on its respective test set) for initialization leads to a HSB$\rightarrow$DE performance of  56.07 / 47.94, which is very similar to the system initialized with CS$\rightarrow$DE parameters (55.99 / 47.53). The use of the FR$\rightarrow$DE model (with a 19.25 BLEU score) for initialization leads to a HSB$\rightarrow$DE system reaching 54.92 / 46.30.  This is about 1.3 BLEU points lower than with Polish or Czech, although the difference is smaller than expected given the linguistic distance between French and Upper Sorbian.  These results are in line with the findings of \citet{aji-etal-2020-neural} who argue that no parent is clearly better than other for transfer learning in MT.
+
+
+\subsection{Two Rounds of Back-Translation}
+
+Multiple rounds of back-translation can be done on each side, but this computational effort is not always compensated by a significant increase of the BLEU score.  Using the best HSB$\rightarrow$DE system above, we translate monolingual HSB data and use it to train an improved DE$\rightarrow$HSB model, which reaches 51.00 on the `dev' data (+5.77 with respect to the initial DE$\rightarrow$HSB system) and 43.23 on the `devtest' data (+2.61).  We then use this improved model to translate the monolingual German data again and use the resulting pseudo-parallel data to train a new HSB$\rightarrow$DE model.  The model without CS initialization reaches BLEU scores of 53.62 on `dev' (+0.62) and 44.95 on `devtest' (+0.43).  If CS initialization is used, the models reaches respectively 58.44 (+0.36) and 50.03 (+0.04) on `dev' and `devtest'.  The improvement brought by the additional rounds of back-translation is quite marginal, therefore we do not pursue this approach, and focus on a system which is initialized from a parent high-resource pair and trained with original and back-translated data, where the latter comes from a reverse system trained only with the original parallel HSB-DE data provided by the shared task.
+
+% = = = = = = = = = = = = = = = = = = = = = = = = = = =
+\section{Baseline HSB\texorpdfstring{$\leftrightarrow$}{ to }DE Low Resource Systems for 2021}
+\label{sec:wmt21-baseline-2021}
+
+Given the results of the previous section, we choose the Transformer-Big for our 2021 baseline.  We change the dropout level from 0.3 to 0.1 since our experiments revealed an increase in performance with the latter value.  Furthermore, we add the 87,502 sentences of additional parallel HSB-DE training data provided in 2021 to the datasets used in our 2020 baseline. We use the same SentencePiece model with DE, HSB, and CS data that we used for our 2020 baseline system, with approximately 700k lines for each language. At translation time, after observing a number of out-of-vocabulary tokens, we replace the unknown tokens with the source token that has the highest attention weight.  We do not make any further changes regarding our 2020 Transformer-Big model.  
+
+The scores of our baseline systems on 2020 and 2021 data are synthesized in Table~\ref{tab:wmt21-baselines_scores} for the various techniques we experimented with. Our baseline HSB$\rightarrow$DE model with combined 2021 and 2020 data is system \#5 in Table~\ref{tab:wmt21-baselines_scores}: it reaches BLEU scores of 59.29 on the `dev' set and 51.86 on the `devtest' set after training for 150,000 steps and by ensembling the best 4 saved checkpoints.  For our DE$\rightarrow$HSB model, we obtain 57.22 on the `dev' set and 49.95 on the `devtest' set after training for 85,000 steps and by ensembling the best 4 saved checkpoints.
+
+After the submission to the 2021 shared task, we continued training the above HSB$\rightarrow$DE model up to 300,000 steps-  Ensembling the \textit{last} 4 saved checkpoints, BLEU scores were close to the ones shown in the last line of Table~\ref{tab:wmt21-baselines_scores}, reaching 59.42 on the `dev' set and 51.37 on the `devtest' set.  However, several checkpoints gained almost 2 BLEU points on `dev', pointing to the potential benefits of training for a longer time. 
+
+
+\section{Baseline for Unsupervised DE\texorpdfstring{$\rightarrow$}{ to }DSB Translation} 
+\label{sec:wmt21-baseline-dsb}
+
+Moreover, we studied the same techniques for translating Lower Sorbian (DSB), for which no parallel resources are provided.  We translated the monolingual DSB data provided by the organizers with our HSB$\rightarrow$DE model, hypothesizing that the differences between DSB and HSB are small enough to obtain an acceptable DSB-DE pseudo-parallel corpus, with high-quality text on the DSB side, following insights from our experience with Swiss-German dialects \citep{honnet-etal-2018-machine}.
+
+We use the parameters from our best DE$\rightarrow$HSB model to initialize a DE$\rightarrow$DSB model that we train for 120k steps with the DSB-DE pseudo-parallel data. When ensembling the best 4 checkpoints, we reach BLEU scores of 8.25 / 8.22 without observing any significant increase of the scores during training.  In fact, the initial score, which is the performance of a DE$\rightarrow$HSB model on the DE-DSB `devtest' data, is even slightly higher.  An even lower BLEU score was reached when using our CS$\rightarrow$DE model to translate monolingual DSB data into DE to obtain a pseudo-parallel corpus, thus confirming the finding that this approach does not lead to pseudo-parallel corpora of sufficient quality.  Therefore, we did not submit these translations to the 2021 shared task.
+
+% = = = = = = = = = = = = = = = = = = = = = = = = = = =
+\section{Contrastive HSB\texorpdfstring{$\leftrightarrow$}{ to }DE and DE\texorpdfstring{$\rightarrow$}{ to }DSB Systems using Multi-Task Learning}
+\label{sec:wmt21-contrastive}
+
+In contrast to the baseline systems presented above, we study an innovative approach, in which we train multitask systems with denoising auxiliary tasks that are presented in order of increasing complexity.  This insight is drawn from curriculum learning \citep{bengio_curriculum}.  We thus test whether increasing the complexity of the tasks makes it easier for an NMT model to learn the simple tasks first, and the harder ones later in training.
+% In particular, we propose a heuristic difficulty measurer \citep{kocmi-bojar-2017-curriculum,platanios2019competence} based on estimated task complexity (see Section~\ref{subsec:wmt21-auxiliary}), and a static scheduler to switch between tasks \citep{platanios2019competence,zhang2018empirical}, that we present in Section~\ref{subsec:wmt21-schedules}.
+In particular, we will use a heuristic difficulty measurer based on estimated task complexity (see Section~\ref{subsec:wmt21-auxiliary}). With respect to related work in Table~\ref{tab:sota-scheduling-taxonomy}, \citet{kocmi-bojar-2017-curriculum} and \citet{platanios2019competence} also used heuristics, although with different criteria. We will also use a static scheduler, comparable with \citet{platanios2019competence,zhang2018empirical}, that we present in Section~\ref{subsec:wmt21-schedules}.
+
+As \citet{raffel2020exploring} showed, source--to--source pre-training and multitasking improves translation, but not enough to compete with state-of-the-art setups. Therefore, instead, we perform target--to--target and source+target--to--target denoising.  Considering their findings, we decide not to introduce special tokens into our vocabulary, such as mask tokens (instead just deleting the tokens with wish to mask), or sentence and language separators. Finally, due to computational constraints, we use the Transformer-Base as our architecture.
+
+\subsection{Data and Auxiliary Tasks}
+\label{subsec:wmt21-auxiliary}
+
+For our contrastive system we consider two new monolingual corpora in Czech and in German: the document-separated news crawls from WMT20 \citep{barrault-etal-2020-findings}, consisting of text extracted from online newspapers. They contain 17M lines and 43M lines respectively in each language.  To keep training time within acceptable limits, we sample 1.4M lines from these corpora (including empty lines that serve as document-separators), we apply the same length-based filtering criterion ($2 < L < 301$) as for our baseline data, and we also delete all sentences that are made of more than 15\% non-alphabetic characters.  The resulting Czech corpus is 1.3M lines and 131,644 documents long, and the German corpus is 1.2M lines and 130,891 documents long.  
+
+For our document-level denoising tasks, we first divide into ``chunks'' a tokenized document-separated corpus so that each chunk is no more than 500 subwords in length, made up of consecutive lines in the same document; we only select documents made of at least 3 sentences.  In Table~\ref{tab:wmt21-corpora_tasks} we list all corpora that we use to create our auxiliary data, including monolingual corpora back-translated with our baseline systems. The DE$\rightarrow$DSB back-translated data was obtained with a baseline DE$\rightarrow$HSB model.
+
+We make use of the four following auxiliary denoising tasks (the main task being of course standard sentence-level translation, with all parallel and back-translated data), with the first two inspired by \citet{devlin-etal-2019-bert, raffel2020exploring} and \citet{Lample2019CrosslingualLM}:
+
+\begin{enumerate} \setlength{\itemsep}{0cm}
+    \item \textbf{Masking} (\texttt{MASK}): randomly delete 15\% of words of a line on the source side, but keep the full original sequence on the target side. 
+    \item \textbf{Translation Language Modeling} (\texttt{TLM}): concatenate the source and target sentences from a parallel corpus, and apply separately the \texttt{MASK} algorithm to each one.  The target is the original target sentence. 
+    \item \textbf{Mask Document First Words} (\texttt{MF}): for each chunk, leave the first sentence untouched, and for the remaining ones delete the first word of each sentence, with the target being the full original sequence in the same language.
+    \item  \textbf{Next Sentence Generation} (\texttt{NSG}): for each chunk, leave all the sentences untouched except the last one, of which delete all but the two longest words; the model has to output the full original sequence.  Keeping the two longest words (in characters) is based on the assumption that they are the most informative ones in the sentence.
+\end{enumerate}
+
+The denoising tasks are listed above by increasing complexity. Indeed, \texttt{MASK}, as a monolingual sentence-level task, is the simplest denoising task we present, with \texttt{TLM} following, as it includes a context in a different language which needs to be identified. The two document-level tasks are more complex, as they require a larger context.  In particular, \texttt{NSG} is harder than \texttt{MF}, since it consists of reconstructing a whole sentence with just two words from the original sequence, forcing the model to look for a more abundant context to estimate the correct answer.  Furthermore, predicting the first word requires to take into account exclusively inter-sentential context, whereas masking a single random word allows also for the use of intra-sentential context, with the latter providing more direct context than the former. 
+These document-level tasks represent an increase in complexity with respect to the sentence-level tasks, and we additionally hope that the training on intersentential context might prove beneficial for our models.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{lrrr} 
+\hline
+    \textbf{Corpus} & \textbf{Lines} & \textbf{Words} & \textbf{Aux.\ tasks}\\ \hline
+CS-DE  & 1.5M   & 25M\,/\,28M & \texttt{TLM}\\ % 1,476,226 & (24,701,198 / 27,752,212)
+HSB-DE & 144k   & 2M\,/\,2M   & \texttt{TLM}\\ \hdashline % 144,100 & (1,724,283 / 1,963,187)
+CS     & 1.3M   & 41M         & \texttt{MF}, \texttt{NSG}\\ % 1,251,345 & 40,985,590
+DE     & 1.2M   & 44M         & \texttt{MF}, \texttt{NSG}\\ % 1,209,959 & 43,950,536
+HSB    & 640k   & 9M          & \texttt{MASK}\\ % 639,594 & 9,132,237
+DSB    & 128k   & 2M          & \texttt{MASK}\\ \hdashline % 127,559 & 1,853,994
+HSB$\rightarrow$DE & 4.5M & 94M\,/\,104M & \\ % 4,520,127 & (93,794,995 / 103,867,016)
+DE$\rightarrow$HSB & 637k & 10M\,/\,9M & \\ % 636,965 & (10,243,046 / 9,111,628)
+DE$\rightarrow$DSB & 124k & 2M\,/\,2M & \\ % 124,212 & (1,644,024 / 1,831,260)
+\hline
+\end{tabular}
+\caption[Data used for our contrastive system]{Parallel (2), monolingual (4), and back-translated corpora (3) used for our contrastive system trained with multi-tasking. Each corpus is assembled from the raw datasets presented in Table~\ref{tab:wmt21-data} with the filtering setup described in Subsection~\ref{subsec:wmt21-auxiliary}. For bilingual corpora, we indicate the number of words in each language. 
+}
+\label{tab:wmt21-corpora_tasks}
+\end{table}
+
+
+\subsection{Training Schedules}
+\label{subsec:wmt21-schedules}
+
+All our models translate to one target language only, therefore the target side of our datasets is always the same language, be it for the monolingual denoising tasks or for \texttt{TLM}.  Since all datasets correspond to sequence-to-sequence tasks, we are in essence simply removing and introducing datasets during training. The specific splits of the tasks in each training schedule have been manually set, guided by the reasons given below, without any attempt for fine-tuning. 
+
+All the hyperparameters of the models are those presented in Section~\ref{sec:wmt21-baseline-2020}, with the only exception of the parameters of CS$\leftrightarrow$DE models for initialization, which were trained on 4 GPUs to reduce training time. When we introduce new tasks during the training of a model, we continue training from the last checkpoint of the previous task\footnote{We empirically confirm that results are stable across multiple runs of CS$\leftrightarrow$DE \texttt{MF}, so we only train one instance of each.}.
+
+\paragraph{Training CS$\leftrightarrow$DE models.} Both directions are trained according to the same schedule, shown in Table~\ref{tab:wmt21-parent_schedule}, with simply the source and target languages switched. First, we train for 30k steps with a \texttt{TLM} task, then we train for another 30k steps with a mixture of the \texttt{MF} auxiliary task (50\% of the samples) and the main translation task (50\%). Then we continue for another 30k steps, changing \texttt{MF} to \texttt{NSG}. Finally, we finish with 30k steps on translation only. In total, the model is being trained for 30k steps (25\%) with \texttt{TLM}, 15k steps (12.5\%) with \texttt{MF}, 15k steps (12.5\%) with \texttt{NSG}, and 60k steps (50\%) with the main task, i.e.\ sentence-level translation.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{l|rrrr}
+\hline
+    & \multicolumn{4}{c}{\bf Steps $\times 1000$}\\
+    \textbf{Task} & 0-30 & 30-60 & 60-90 & 90-120\\ \hline
+\texttt{TLM} & 100\% & & & \\
+\texttt{MF} & & 50\% & & \\
+\texttt{NSG} & & & 50\% & \\
+Translation & & 50\% & 50\% & 100\%\\
+\hline
+\end{tabular}
+\caption[Training schedule of the parent models]{Training schedule of the parent models in CS$\leftrightarrow$DE. For each direction, the model is only trained to output target language, so corpora differ depending on the direction (see~\ref{subsec:wmt21-auxiliary}). Both models are trained for 120k steps with three auxiliary denoising tasks and the main sentence-level translation task.}
+\label{tab:wmt21-parent_schedule}
+\end{table}
+
+
+\paragraph{HSB$\rightarrow$DE.}\ The schedules of the child models are shown in Table~\ref{tab:wmt21-child_schedules} for the (DE, HSB) pair.  For HSB$\rightarrow$DE, we continue training from the best scoring checkpoint of the last 60k steps of the parent CS$\rightarrow$DE model, and start with a \texttt{TLM} task for 60k steps. Then, we introduce back-translated data only for 60k steps. We continue with 60k steps with true parallel data only. 
+
+Additionally, we train two more models by continuing to train another 60k steps from the best scoring checkpoint (which is also the last one saved), with one of the models having its learning rate schedule reset. Although at first performance worsens due to a more aggressive learning rate during the warmup steps, the model ends up converging to a score similar to the one we obtain if we continue to train without resetting the learning rate schedule.  The goal is to emulate a multiple-run seeding strategy for ensembling, by achieving a different weight distribution among the two models.  We additionally train a randomly-initialized model with parallel data only, for 60k steps, also for ensembling.  We generate our translations of the test data with an ensembling of 16 models: the best 4 checkpoints from the parallel-only randomly-initialized model, the best 4 of our main setup during the first 60k steps of parallel-only training, and the 4 checkpoints each for the two runs that continued to train with, and respectively without, resetting the learning rate schedule.
+
+\paragraph{DE$\rightarrow$HSB.}\ We continue training from the best-scoring checkpoint of the last 60k steps of DE$\rightarrow$CS, and provide it with a \texttt{MASK} task for 60k steps, since the model has not seen the target language at all during pre-training, for this direction. Then, we provide the model with a \texttt{TLM} task for 60k steps. Since in this direction we have much less back-translated data than in the opposite, we decide to train for 60k more steps with 50\% of the samples being from the back-translated data, and the other 50\% from the true parallel corpora. Finally, we continue training two more models in the same manner as explained for the HSB$\rightarrow$DE direction. We additionally train a randomly-initialized parallel data only model for 60k steps for ensembling. We translate with the same ensembling setup as described for the HSB$\rightarrow$DE direction.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{l|rrr}
+\hline
+ & \multicolumn{3}{c}{\bf Steps $\times 1000$}\\
+\textbf{Task} & 0-60 & 60-120 & 120-180\\ 
+\hline
+ & \multicolumn{3}{c}{HSB$\rightarrow$DE}\\ 
+\texttt{TLM}   & 100\% & & \\
+Trans-BT       & & 100\% & \\
+Trans-Parallel & & & 100\% \\
+\hline
+ & \multicolumn{3}{c}{DE$\rightarrow$HSB} \\
+\texttt{MASK}  & 100\% & & \\
+\texttt{TLM}   & & 100\% & \\
+Trans-BT       & & & 50\% \\
+Trans-Parallel & & & 50\% \\\hline
+\end{tabular}
+\caption[Training schedule of the child HSB-DE models]{Training schedule of the child models for the HSB$\rightarrow$DE and DE$\rightarrow$HSB models presented in~\ref{subsec:wmt21-schedules}.
+}
+\label{tab:wmt21-child_schedules}
+\end{table}
+
+\paragraph{DE$\rightarrow$DSB.}\ We start training with a \texttt{MASK} task for 60k steps from the highest-scoring checkpoint DE$\rightarrow$HSB. We continue training for 60k steps with just the back-translated data, although we notice that the quality of the translation affects negatively the scores. To address this issue, for another 60k steps we give it the back-translated corpus for 50\% of the samples and the \texttt{MASK} task for the other 50\%, starting training from the previous highest-scoring checkpoint. Finally, for another 60k steps we give it a parallel-only DE-HSB task for 50\% of the samples, \texttt{MASK} for 30\%, and back-translated data for 20\%. After testing, using just the highest-scoring checkpoint for the back-translation only, back-translation + \texttt{MASK}, and DE-HSB + back-translation + \texttt{MASK} appeared to work better on the development data than using the highest four ones.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{l|rrrr}
+\hline
+    & \multicolumn{4}{c}{\bf Steps $\times 1000$}\\
+    \textbf{Task} & 0-60 & 60-120 & 120-180 & 180-240\\ 
+     % & -60 & -120 & -180 & -240\\ 
+    \hline
+\texttt{MASK} & 100\% & & 50\% & 30\% \\
+Trans-BT & & 100\% & 50\% & 20\%\\
+DE-HSB & & & & 50\% \\
+\hline
+\end{tabular}
+\caption[Training schedule of the child DE-HSB models]{Training schedule of the child DE$\rightarrow$DSB models presented in~\ref{subsec:wmt21-schedules}}
+\label{tab:wmt21-unsup_schedule}
+\end{table}
+
+
+\subsection{Results}
+\label{subsec:contrastive_results}
+
+The scores of the parent DE$\rightarrow$CS and CS$\rightarrow$DE models obtained with multi-task training are shown in Table~\ref{tab:wmt21-parent_training}. We observe that training the models on mixtures of \texttt{MF} and \texttt{NSG} with translation produces positive results (rows 1 and 2).
+Compared to the CS$\rightarrow$DE models from Sections~\ref{sec:wmt21-baseline-2020} and~\ref{sec:wmt21-baseline-2021}, % 27.13 or 24.53 BLEU
+the present models have markedly lower scores.  This difference can be due to the use of Transformer-Base vs.\ Big, or to differences in training data, apart from the multi-task training procedure itself.  Still, we decided to use these models as parents for initializing the DE$\rightarrow$HSB and HSB$\rightarrow$DE models respectively, so that both parents and children are trained with multi-tasking.  Although changes in the parameters of a parent model that result in better translations may not necessarily also result in better child initialization, it would be interesting to also test here the parent models from Section~\ref{sec:wmt21-baseline-2021}.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{lrr}
+\hline
+\textbf{System} & \textbf{DE$\rightarrow$CS} & \textbf{CS$\rightarrow$DE}\\ \hline
+1. \texttt{MF} + translation & 14.05 & 15.46 \\
+2. \texttt{NSG} + translation & 15.30 & 16.17 \\
+3. Translation & 18.19 & 19.80\\
+\hline
+\end{tabular}
+\caption[BLEU scores of parent models after each stage]{BLEU scores of parent models after each stage of the training schedule described in~\ref{subsec:wmt21-schedules}, on the `devtest' set from~\ref{sec:wmt21-baseline-2021}.}
+\label{tab:wmt21-parent_training}
+\end{table}
+
+Our child DE$\leftrightarrow$HSB models show that the scheduled training improves results over the baseline. The HSB$\rightarrow$DE model with a training schedule (system 2 in Table~\ref{tab:wmt21-child_training}), trained with a lighter architecture (Base vs.\ Big) and lower quality parent model (19.8 vs.\ 24.5), achieves a higher BLEU score than the system in Section~\ref{sec:wmt21-baseline-2021}, as shown in Table~\ref{tab:wmt21-baselines_scores}: 52.2 vs.\ 51.86. Additionally, the diversity of the ensembling of the models appears to improve the overall quality of the translation.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{lrr} 
+\hline
+    \textbf{System} & \textbf{DE$\rightarrow$HSB} & \textbf{HSB$\rightarrow$DE}\\ \hline
+1. Parallel data & 50.37 & 48.50 \\
+2. Multi-task & 52.10 & 52.21 \\
+3. \#2 cont.\ train & 53.42 & 52.37\\
+4. \#2 cont.\ train & & \\
+\ \ \ \ with l.\ r.\ reset & 53.05 & 52.12\\\hline
+Ensemble & 54.58 & 53.21\\
+\hline
+\end{tabular}
+\caption[BLEU scores of DE-HSB with various training schedules]{BLEU scores of child DE$\leftrightarrow$HSB models for various training schedules on the 2021 `devtest' set.}
+\label{tab:wmt21-child_training}
+\end{table}
+
+The scores of our DE$\rightarrow$DSB model (Table~\ref{tab:wmt21-unsup_training}) show that the quality of the back-translated data with our HSB$\rightarrow$DE model improved slightly with the addition of the \texttt{MASK} monolingual task, but not with the addition of a DE$\rightarrow$HSB translation task. However, when including in the ensemble the models trained on a DE$\rightarrow$HSB task, scores improved from 8.7 to 9.6 on the `devtest' set.  This was the version submitted to the shared task on unsupervised MT (DE$\rightarrow$DSB).
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{lr}
+\hline
+    \textbf{System} & \textbf{DE$\rightarrow$DSB}\\ \hline
+1. Back-translation only & 8.23\\
+2. BT + \texttt{MASK} & 8.57\\
+3. BT + \texttt{MASK} + DE$\rightarrow$HSB & 7.14\\\hline
+Ensemble & 9.62\\
+\hline
+\end{tabular}
+\caption[BLEU scores of DE-DSB models for various training schedules]{BLEU scores of child DE$\leftrightarrow$DSB models for various training schedules on the 2021 `devtest' set.}
+\label{tab:wmt21-unsup_training}
+\end{table}
+
+Finally, as we can see in Table~\ref{tab:wmt21-contrastive_scores}, even with our possibly suboptimally trained parent models and lighter architecture, the strategy of diverse ensembles and scheduled multi-task training improved over our best performing baselines given in Section~\ref{sec:wmt21-baseline-2021} for all directions of the low-resource MT task.
+It remains to be seen whether a combination of the fixed-schedule multitasking approach presented in the current chapter and the simplified pipeline presented in Chapter~\ref{chapter:simplified-pipeline} (the experiments of which were performed after this chapter) would continue to improve these scores.
+
+
+\begin{table}[ht]
+\centering
+% \begin{tabular}{p{.85cm}p{.85cm}p{.85cm}p{.85cm}p{.85cm}p{.85cm}}
+\begin{tabular}{cccccc}
+\hline
+    \multicolumn{2}{c}{\bf HSB$\rightarrow$DE} & \multicolumn{2}{c}{\bf DE$\rightarrow$HSB} & \multicolumn{2}{c}{\bf DE$\rightarrow$DSB}\\
+dev & devtest & dev & devtest & dev & devtest\\ \hline
+62.74  & 53.21  & 62.49  & 54.58  & 9.22  & 9.62 \\
+\textit{\small (+3.45)} & \textit{\small (+1.35)} & \textit{\small (+5.27)} & \textit{\small (+4.63)} & \textit{\small (+0.97)} & \textit{\small (+1.40)}\\
+\hline
+\end{tabular}
+\caption[BLEU scores of our primary system]{BLEU scores of our primary system's final configurations, on the development data, with the improvements over our highest baselines from Section~\ref{sec:wmt21-baseline-2021}.}
+\label{tab:wmt21-contrastive_scores}
+\end{table}
+
+% baseline 2021: (+3.45) 59.29 / (+1.35) 51.86 & (+5.27) 57.22 / (+ 4.63) 49.95 & (+0.97) 8.25 / (+1.4) 8.22
+
+% = = = = = = = = = = = = = = = = = = = = = = = = = = =
+\section{Conclusion}
+
+In this chapter, we showed that non-iterative back-translation and parent-model transfer learning provide improvements for translation in a low-resource setting.
+Furthermore, multi-task scheduled training with monolingual or cross-lingual tasks also resulted in better models. In particular, child models starting with Translation Language Modeling tasks and Masking tasks improved over the baseline in all translation directions. Finally, our strategy of ensembling diverse models also produced higher scores than a mere checkpoint ensemble strategy.
+
+% = = = = = = = = = = = = = = = = = = = = = = = = = = =
+\section{Perspectives}
+
+A comparison with stronger baselines may result in a smaller, but more reliable, improvement from our method. Additionally, it should be studied why our method does not perform successfully in an unsupervised direction. Finally, an interesting continuation of this study would be to replicate our strategy with languages for which document-level test data exists, and check their performance in this data. Since our two novel tasks are both document-level tasks, it is possible that the resulting models improve translation that involves longer-range dependencies.

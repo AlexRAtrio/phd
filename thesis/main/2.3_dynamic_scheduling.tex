@@ -1,0 +1,473 @@
+\cleardoublepage
+\chapter[Dynamically-Scheduled Multilingual Training]{Dynamically-Scheduled\\Multilingual Training\footnote{This work was performed in collaboration with Alexis Allemann, and is submitted to the ACL Rolling Review system for presentation to an ACL venue. I was responsible for the design of the system and the setup of experiments, while the implementation of the \textit{self-paced} algorithm and the training of the models was done by Alexis Allemann.}}
+\label{chapter:dyn-scheduling}
+
+\vspace{1cm} % because it's a long title
+
+Many-to-one neural machine translation systems have been shown to improve over one-to-one systems when training data is scarce.  In this chapter, we design and test a novel algorithm for selecting the language of minibatches when training such systems.  The algorithm changes the language of the minibatch when the weights of the model do not evolve significantly, as measured by the smoothed KL divergence between all layers of the Transformer network.  This algorithm outperforms the use of alternating monolingual batches, although not the use of shuffled batches, in terms of translation quality (measured with BLEU and COMET) and convergence speed.
+
+
+% = = = = = = = = = = = = = = = = = = = = = = = = = = =
+\section{Introduction}
+\label{sec:dyn-introduction}
+
+Multilingual neural machine translation (MNMT) systems can be trained with several languages on the source side, or on the target side, or on both sides \citep{firat-etal-2016-multi,johnson-etal-2017-googles}.  Many-to-one MNMT systems are particularly effective for low-resource languages (LRLs) on the source side, when they are accompanied by high-resource languages (HRLs) related to them \citep{gu-etal-2018-universal}.  For instance, \citet{neubig-hu-2018-rapid} trained a many-to-one recurrent model on a multilingual dataset of almost 60 languages and showed that including HRLs in the training data reduces the chance of overfitting to the LRLs and improves translation quality. \citet{aharoni-etal-2019-massively} used Transformer models \citep{vaswani2017_attention} to further improve over these results.
+
+Many-to-one MNMT systems are usually trained with multilingual batches sampled from all source languages to avoid catastrophic forgetting \citep{jean2019adaptive}, but the presence of several languages in a minibatch may ineffectively constrain the model and prevent it from training on the languages where training is most needed.  An open question in many-to-one MNMT, therefore, is how the data from different source languages should be sampled during training, particularly when massive imbalances in sizes or difficulties occur across languages.
+
+In this chapter, we propose a dynamic scheduling approach which samples minibatches from the source languages based on the variation of weights in the layers of a Transformer.  The main idea is the following one: when a model becomes competent for translating a certain source language, as indicated by a decreasing variation of a model's weights across consecutive training steps, then the language of the minibatches should be switched to a new one, in order to allocate more time to more challenging, hence presumably more useful tasks.  
+
+The main contributions of this study are the precise formulation and testing of the idea.  Specifically, we propose to:
+\begin{itemize} \setlength{\itemsep}{0pt}
+    \item measure variation of weights by comparing the weights of all layers of a Transformer across two consecutive training steps with the same source language;
+    \item compare weights by using symmetric KL divergence between softmaxes of layers, with exponential smoothing across time;
+    \item trigger a change of task, i.e. source language, when weight variation decreases;
+    \item compare translation quality and convergence speed for 8-to-1 MNMT on a dataset with four language families on the source side, and one HRL and one LRL for each of them \citep{neubig-hu-2018-rapid}.
+\end{itemize}
+
+% Although experimental results suggest that a simple random mixing approach is sufficient to optimize model performance, the chapter presents various techniques to better understand a system's behavior during learning. 
+
+
+% = = = = = = = = = = = = = = = = = = = = = = = = = = =
+\section{Previous Work on Multilingual and Adaptive Methods for NMT}
+\label{sec:dyn-sota}
+
+We now present relevant previous work, specific to this chapter, on balancing of various datasets for multilingual training and adaptive or self-paced multitask training.
+
+% multilingual NMT - balancing
+\citet{neubig-hu-2018-rapid} study the upsampling of the LRL data when building minibatches, and observe that keeping the original proportions of HRL and LRL performs marginally better.
+\citet{aharoni-etal-2019-massively} also sample each batch uniformly from a concatenation of all language pairs.
+\citet{arivazhagan2019massively} compare a simple concatenation with uniform balancing \citep{johnson-etal-2017-googles}, but observe better results for LRLs when translating into a HRL by using a temperature-based upsampling, which has been favored afterwards \citep{conneau-etal-2020-unsupervised,tang-etal-2021-multilingual}.
+
+% -------
+% more recent work, as per F. Yvon's comments
+\citet{fan_beyond2021} propose a variation of temperature sampling, \emph{Sinkhorn Temperature Sampling}, as an extension to a many-to-many setting so that the distribution of languages on source and target sides is equal to the given target distribution. On a 100-language mined dataset, they observe big improvements, particularly when translating between non-English directions with respect to both uniform and standard temperature-based scaling.
+% 
+\citet{kumar-etal-2021-learning-curricula} propose a Reinforcement Learning approach, with several contextual multi-arm bandits that independently learn per-language sampling policies jointly with the target NMT system.
+% 
+\citet{zhou-etal-2021-distributionally} apply Distributionally Robust Optimization \citep{ben2013robust,duchi2016statistics} to MNMT. This new training objective produces improvements on several low-resource languages, particularly among those that are not very low-resource. 
+% 
+\citet{fernandes2023scaling} observe a Power Law relation between the weight of one direction on the multilingual training and the model's performance on it afterwards. \citet{chen2023pareto} further refine this by proposing a Double Power Law. They perform an extensive empirical comparison of multilingual models with different architectures and directions, and show that when noticeable data imbalances occur between the directions, increasing the weight of some directions on the training objective does not entail an improvement of performance on said directions.
+% 
+Training on several languages can produce interference among them, hence decreasing performance \citep{conneau-etal-2020-unsupervised}. \citet{shaham2023causes} propose that scaling up models and an modification of standard temperature sampling can mitigate this interference.
+
+
+\citet{pham-etal-2022-multi} apply a variation of Differentiable Data Selection \citep{wang2020optimizing} to multi-domain adaptation NMT, which can also be used for MNMT, since different domain datasets amount to different tasks. In particular, they use reinforcement learning to learn a curriculum by evaluating the usefulness of samples during training.
+% 
+\citet{wang-etal-2020-learning-multi} propose a dynamic data selection curriculum also for multi-domain NMT, in their case by proposing instance-level features to select samples based on their usefulness across various domains at once (cross-entropy difference between a baseline model and fine-tuned models for specific domains).
+% 
+Instead of defining a schedule implicitly by assigning weights to tasks, or explicitly by ordering them, \citet{pham-etal-2022-latent} adaptively learn to assign sub-networks to each task by applying group-dropout to selected sub-networks, by considering the similarity between tasks, but also by allowing smaller parts of the model to focus on individual tasks.
+
+
+% -------
+
+
+% self-pacing / competence
+As a method for dynamic scheduling of multitask training \citep{Caruana1993MultitaskLA}, self-pacing consists in using the target model to quantify the difficulty of each sample or dataset -- that is, to measure the model's \emph{competence} -- and inform the scheduling module dynamically \citep{kumar2010self}.
+Self-pacing has been used in NMT at the sample-level, for instance by measuring variance across dropout runs \citep{wan-etal-2020-self}. Similarly, \citet{liu-etal-2020-norm} set a self-paced curriculum based on the norm of a token's embedding, for a single task.
+
+% adaptive MNMT
+For MNMT, \citet{jean2019adaptive} compare adaptively upsampling a language depending on various factors, observing best results on the LRLs when dynamically changing the gradient norm following  \citet{chen2018gradnorm}.
+\citet{wang-etal-2020-balancing} adaptively balance the languages by learning language weights based on the model's competence on a development set.
+\citet{zhang-etal-2021-competence-based} adaptively learn a sampling strategy by measuring per-language competence and LRL competence evaluated with a HRL's competence.
+\citet{wu-etal-2021-uncertainty} also balance the data dynamically by measuring the model's uncertainty on a development set, estimated by the variance over several runs of Monte Carlo dropout \citep{pmlr-v48-gal16}. %  For one-to-many MNMT, \citet{wang-etal-2018-three} proposed three solutions to modify the decoder in order to improve performance.
+
+As previous work shows, when training MNMT models with a variety of datasets or tasks, balancing between the sizes of the different datasets is not a trivial matter, and complex methods like temperature-based upsampling have been shown to improve results, particularly on low-resource languages. Encouraged by the success of recent adaptive approaches to MNMT, in this chapter we will combine the two, by proposing an adaptive, self-paced approach to the balancing of dataset on low-resource languages.
+
+
+% = = = = = = = = = = = = = = = = = = = = = = = = = = =
+\section{Method for Self-Paced MNMT}
+\label{sec:dyn-self-paced}
+% Code:
+% https://github.com/alexis-allemann/OpenNMT-py/blob/task_scheduling/onmt/schedules/dynamic_multi.py
+% https://github.com/alexis-allemann/OpenNMT-py/blob/task_scheduling/onmt/schedules/schedule.py
+% https://github.com/alexis-allemann/OpenNMT-py/blob/task_scheduling/onmt/variations/kl_divergence.py
+
+To train a many-to-one MNMT model, we consider $M$ parallel datasets which correspond to as many tasks $\mathcal{T} = \{T_1, \ldots, T_M\}$ with different source languages and their respective English translations. Our algorithm chooses on which task $T_c$ to train the MNMT model, based on an estimation of the model's competence for each task (i.e., source language).  The overall goal is to \textit{increase time spent on tasks where the model is less competent, and to avoid over-training on tasks where the model is already competent}. 
+
+The proposed algorithm for dynamic scheduling (Algorithm~\ref{alg:dynamic_sampling} below) has the following rationale.  If the network is trained on a task $T_c$ and the weight variation across consecutive steps increases, we consider that the network lacks competence on $T_c$ and should keep training on it. Conversely, the less the weights change, the more competent the model is.  So, if weight variation slows down, then training on the same task produces diminishing returns, and the network should switch to a task on which it is less competent. This condition appears in line~8 of Algorithm~\ref{alg:dynamic_sampling}. 
+We note that our algorithm carries little computational overhead, since the self-assessed competence is obtained from the weight variation across standard training steps.
+
+We propose to estimate the per-task competence of the model as the average variation of its weights in all layers (due to the back-propagation of gradients) at a given training step.  We thus propose to measure competence as the Kullback-Leibler divergence ($D_\text{KL}$) between the updated weights and the weights at the previous step at which the model was trained on the same task.\footnote{If the model is trained with monolingual batches, that is, all batches coming from the same dataset, then the per-task competence is measured by keeping track of on which dataset the model is training at a given step. With multilingual batches, computing per-task competence is more complicated, although we explain it below.} The parameters (or weights) of the model at time step $t$ are noted $\theta_t$.
+
+Originally used to quantify the dissimilarity between two probability distributions $P$ and $Q$, $D_\text{KL}$ is defined as: $D_\text{KL}(P||Q)=\sum_{x}P(x)\log(P(x) / Q(x))$ where $x$ are the possible values of the $P$ and $Q$ random variables.  To use $D_\text{KL}$ as a distance measure between two sets of weights in a neural network, we apply softmax $\sigma$ to convert the weights to probability distributions.  Moreover, we take the logarithm of the first term in $D_\text{KL}$ to handle the potential issue of capacity overflow and maintain the stability of divergence calculations, following the example of \citet{liang-2021-rdrop}.  Finally, we symmetrize the distance by summing $D_\text{KL}$ divergence in both directions.
+
+Therefore, we compute the average variation between two sets of values $\theta_{t-1}$ and $\theta_{t}$ of all the trainable weights of a Transformer network (layers 1 through $L$) as follows:
+\begin{equation*}
+    % \begin{aligned}
+    %     D(\theta_{t-1},\theta_{t}) = & \frac{1}{2L}\sum_{i=1}^{L}
+    %     D_{\text{KL}}(\log(\sigma(\theta_{t-1}^{i})) || \sigma(\theta_{t}^{i}))\ \\
+    %     & + D_{\text{KL}}(\log(\sigma(\theta_{t}^{i})) || \sigma(\theta_{t-1}^{i})).
+    % \label{eq:weight-variation}
+    % \end{aligned}
+    D(\theta_{t-1},\theta_{t}) = \frac{1}{2L}\sum_{i=1}^{L} D_{\text{KL}}(\log(\sigma(\theta_{t-1}^{i})) || \sigma(\theta_{t}^{i})) + D_{\text{KL}} \log(\sigma(\theta_{t}^{i})) || \sigma(\theta_{t-1}^{i})).
+\label{eq:weight-variation}
+\end{equation*}
+
+With this, we compute per-task variation in weights between steps, and switch training to another task when the weight variation is lower than in the previous step of the same task, indicating that the model might be plateauing in its learning of that task.
+% 
+Furthermore, we ensure that when the training switches to another task, the model trains on it for at least two training steps, so that both $\theta_{t-1}$ and $\theta_t$ are the result of training on minibatches of the same source language: with this, we avoid measuring a large variation between weights simply as the result of switching between tasks. % APB: I am not quite sure about this, maybe we can discuss later.
+
+In order to obtain a task-switching schedule that is robust to local variations, we apply exponential smoothing and compute per-task competence, transforming $D$ into $D'_c$ as follows: 
+\begin{equation*}
+    % \scalebox{0.9}{%$
+    D'_c(\theta_{t-1},\theta_{t}) = (1-w) D(\theta_{t-1},\theta_{t}) + w D'_c(\theta_{t-k},\theta_{t-1})%$}
+\end{equation*}
+% $D'_c(\theta_{t-1},\theta_{t}) = (1-w) D(\theta_{t-1},\theta_{t}) + w D'_c(\theta_{t-k},\theta_{t-1})$,
+where $k \geq 2$ is the smallest value such that $B_{t-k} \in T_c$ (in other words, $t-k$ is the latest step before $t-1$ for which the model trained on a batch that was sampled from the current training task $T_c$). The smoothing weight was set at $w=0.995$ after empirical analyses (see Section~\ref{subsec:dyn-smoothing}).
+
+We define the model's per-task competences at step $t$ as $\mathcal{C}=\{C_1, \ldots, C_M\}$, such that $C_c = D'_c(\theta_{j-1}, \theta_{j})$, and $j \leq t$ is the last step such that minibatch $B_j \in T_c$. That is, for each $T_c \in \mathcal{T}$, $C_c$ is the result of exponential smoothing over the weight variations of all the steps in which $\theta$ has trained on a minibatch from $T_c$.
+
+We define a sampling function -- noted `sample$^*$' in line~10 of the algorithm -- with the following role:
+\begin{itemize} \setlength{\itemsep}{0pt}
+    \item in the initial phase, it randomly samples any of the $T_c \in \mathcal{T}$ on which the system has never been trained on; 
+    \item then, when all tasks have been seen at least once, it samples a new $T_c \in \mathcal{T}$ based on the softmaxed per-task competence distribution $\sigma(\mathcal{C})$.
+\end{itemize}
+
+Additionally, we introduce hyper-parameter $\alpha$ in order to compare the importance of previous weight variation versus the current one (line 8).  However, after empirical analyses, we found that the best results were obtained with $\alpha=1$ (see Section~\ref{subsec:dyn-alpha}).
+
+In this study, for each MNMT system, we compare three methods: first, we train a model on multilingual batches, by upsampling all the tasks until they are the same size and then \textit{shuffling} them.  Second, we apply a cyclical \textit{alternation} of monolingual batches for each task, which results in the model being trained the same amount of time on all tasks.  Third, we apply our \textit{self-paced method} as described in this section.
+
+\begin{algorithm}[ht!]
+    % \small % ARA: if we really neeed the space
+    \SetKwInput{Input}{Input}
+    \SetKwInput{Require}{Require}
+    \SetKwInOut{Output}{Output}
+    \SetAlgoLined
+    \Require{tasks $\mathcal{T} = \{T_1, .., T_M\}$, steps $s$}
+    $T_c \leftarrow T_1$\;
+    \For{$t \leftarrow 1, \ldots, s$}
+        {
+        Sample minibatch $B_t$ from $T_c$\;
+        $\theta_{t+1} \leftarrow \theta_t - \eta\nabla_{\theta_{t}} L_{B_t}(\theta_t)$\;
+        \If{\normalfont{changedTask}}
+            {
+            changedTask $\leftarrow$ False\;
+            }
+        \ElseIf {$D'_c(\theta_{t-1},\theta_{t}) < \alpha D'_c(\theta_{t-2},\theta_{t-1})$}
+            {
+            $C_c \leftarrow D'_c(\theta_{t-1},\theta_{t})$\;
+            $T_c \leftarrow \text{sample}^{*}(\mathcal{T} - \{T_c\})$\;
+            changedTask $\leftarrow$ True\;
+            }
+        $t \leftarrow t+1$\;
+        }
+    \caption{Self-paced scheduling algorithm for MNMT using the variation of model weights.}
+    \label{alg:dynamic_sampling}
+\end{algorithm}
+
+In training, we use the the `noam' schedule \citep[Eq.~3]{vaswani2017_attention} to compute the learning rate, which increases linearly from zero during the warmup steps, and afterwards decays proportionally to the inverse square root of the current step. Although the variation of weights throughout the entire training is strongly influenced by the learning rate schedule (Figure~\ref{fig:KL_div_smoothing}), we find that when comparing the smoothed weight variations between two consecutive steps, the influence of the learning rate variation is negligible.
+
+
+% = = = = = = = = = = = = = = = = = = = = = = = = = = =
+\section{Data and Systems}
+\label{sec:dyn-data-system}
+
+\subsection{Corpora}
+\label{subsec:dyn-corpora}
+
+We experiment on a subset of the multilingual TED corpus \citep{qi-etal-2018-pre}. As in previous multilingual studies \citep{neubig-hu-2018-rapid,wang2019multilingual}, we select four pairs of LRL-HRL, such that each pair is related, but not across pairs. We show them in Table~\ref{tab:dyn-data}, with the goal of translating them into English (\textsc{En}).
+
+\begin{table}[ht]
+	\centering
+        % \small
+	\begin{tabular}{l r r r l r}
+		\toprule
+            \textbf{LRL} & \texttt{train} & \texttt{dev} & \texttt{test} & \textbf{HRL} & \texttt{train} \\
+            \cmidrule(lr){1-4} \cmidrule(lr){5-6}
+  		Belarussian (\textsc{Be}) & 4.51k          & 248          & 664 & Russian (\textsc{Ru}) & 208k            \\
+            Azerbaijani (\textsc{Az}) & 5.94k          & 671          & 903 & Turkish (\textsc{Tr}) & 182k            \\
+            Galician (\textsc{Gl}) & 10.0k          & 682          & 1.0k & Portuguese (\textsc{Pt}) & 51.8k            \\
+            Slovak (\textsc{Sk}) & 61.5k          & 2.2k        & 2.4k & Czech (\textsc{Cs}) & 103k            \\
+		\bottomrule
+	\end{tabular}
+	\caption{Data sizes for pairs of LRLs and HRLs.}
+	\label{tab:dyn-data}
+\end{table}
+
+\subsection{Tokenization}
+\label{subsec:dyn-subword_tokenization}
+
+As the data is already tokenized, we directly apply Byte Pair Encoding (BPE) \citep{sennrich-etal-2016-neural} for subword extraction and vocabulary construction. We learn a vocabulary by concatenating 10k random lines from each language in the training data, and upsample the LRL dataset if it has fewer lines. For experiments involving only one LRL and one HRL in the source, we learn a vocabulary of 10k subwords.  For experiments involving all four LRLs and all four HRL in the source, our vocabulary has 32k subwords.  To facilitate language identification, we prefix each line in a dataset with a tag indicating its language.
+
+\subsection{System Architecture}
+\label{subsec:dyn-architecture}
+
+We use Transformer models \citep{vaswani2017_attention} from the OpenNMT-py library \citep{klein-etal-2017-opennmt} version 3.1.1. In all our systems we use the following default values of hyper-parameters from Transformer-Base: 6 encoder/decoder layers, 8 attention heads, label smoothing of 0.1, hidden layer of 512 units, and FFN of 2,048 units. We use Adam optimizer \citep{kingma-adam2014} and a batch size of 10k tokens. 
+
+Moreover, we will compare systems trained with default regularization to systems using more aggressive regularization. The former consist of a dropout rate of 0.1, OpenNMT-py's scaling factor of 2 over the learning rate, 8k warmup steps, and no gradient clipping. For the latter, we increase the dropout rate to 0.3, the scaling factor to 10 and the number of warmup steps to 16k, and we re-normalize gradients if their norm is greater than~5.
+We obtain the values for the \hp\ with more regularization from our findings in Chapter~\ref{chapter:eamt-icon}.
+
+Our 2-to-1 and 8-to-1 models have 59M and 93M % 59'363'016, 93'078'648
+of parameters respectively. We train all our models on 2 GPUs (GTX 1080 or RTX 2080) for a maximum of 26 hours. In this study we trained approximately 40 models.
+
+\subsection{Evaluation}
+\label{subsec:dyn-evaluation}
+
+For each system, we measure the \textsc{Bleu} score \citep{papineni-etal-2002-bleu} on the LRL test set using the SacreBLEU library\footnote{\href{https://github.com/mjpost/sacrebleu}{github.com/mjpost/sacrebleu}\\signature: \texttt{nrefs:1|case:mixed|eff:no|tok:13a |smooth:exp|version:2.3.1.}} \citep{post-2018-call} as well as the COMET score \citep{rei-etal-2020-comet} using model \texttt{wmt22-comet-da}. We use bootstrap resampling from SacreBLEU to compute the 95\% confidence interval around the mean of the \textsc{Bleu} score.  We use a rolling ensemble of four (consecutive) checkpoints and select the best ensemble on the development set for the final translations.
+
+
+% = = = = = = = = = = = = = = = = = = = = = = = = = = =
+\section{Design Choices and Results}
+\label{sec:dyn-choices}
+
+In this section, we perform a series of experiments to optimize our method presented in Section~\ref{sec:dyn-self-paced}. Firstly, we study the effects of several metrics to measure weight variation in order to justify our choice of KL divergence (Section~\ref{subsec:dyn-variation_metric}). Next, we perform various experiments in order to optimize our method, involving: the smoothing parameter $w$ (Section~\ref{subsec:dyn-smoothing}), the importance of the previous weight variation $\alpha$ (Section~\ref{subsec:dyn-alpha}), and training during the warmup steps only on the HRL, which simulates a pre-training regime (Section~\ref{subsec:dyn-hrl_warmup}). Experiments in this section (except Section~\ref{subsec:dyn-variation_metric}) are performed in a 2-to-1 setup (\textsc{Gl}-\textsc{Pt}-to-\textsc{En}) using default hyper-parameters.
+
+
+% ----------------------------------------------------------
+\subsection{Weight Variation Metric}
+\label{subsec:dyn-variation_metric}
+
+\begin{figure}[htb!]
+    \centering
+    \includegraphics[scale=0.6]{images/self-paced/measures_comparison.png}
+    \caption[Metrics for model weight variation.]{Comparison between three different metrics for model weight variation (Y axis): L2 norm, inverse cosine similarity, and KL divergence. For each of them we compare monitoring the average over all weight matrices and only the final output layer.}
+    \label{fig:measures_comparison}
+\end{figure}
+
+In order to measure the weight variation of a model between steps, firstly we train a model on \textsc{Sk}-to-\textsc{En} and compare measuring the average of all weight matrices versus the one of the last output layer only, and using as our metric one of: KL divergence, inverse cosine similarity, or L2 norm. We show in Figure~\ref{fig:measures_comparison} these six combinations, computing the variations of the weights every 10 steps (vertical axis) and performing a rolling average with a window size of 100. We can observe in all of them the effect of the learning rate schedule: during the warmup steps (which are 8k) the variation in weights increases rapidly, and afterwards begins to decay). Additionally, we also note a more regular curve when measuring the change across all matrices versus the last layer. We decide on using KL divergence as our measure due to it striking a balance between the irregularity of the inverse cosine similarity and the regularity of the L2 norm. %, as well as its use on recent studies to compare model distributions \citep{liang-2021-rdrop}.
+
+
+% ----------------------------------------------------------
+\subsection{Setting of the Smoothing Weight}
+\label{subsec:dyn-smoothing}
+
+\begin{figure}[htb!]
+    \centering
+    \includegraphics[width=0.70\textwidth]{images/self-paced/KL_div_smoothing_small.png}
+    \caption[Evolution of KL divergence with smoothing.]{Evolution of the bidirectional Kullback-Leibler divergence for different values of the exponential smoothing coefficient $w$ in an experiment on \textsc{Gl}-\textsc{Pt}$\rightarrow$\textsc{En} with dynamic sampling.}
+    \label{fig:KL_div_smoothing}
+\end{figure}
+
+
+\begin{table}[htb!]
+\centering
+% \small
+\begin{tabular}{c l c c c}
+\toprule
+\textbf{\#} & \textbf{System} & \textbf{$w$} & \textbf{Steps} & \textbf{\textsc{Bleu}}\\
+\midrule
+& \textit{shuffled} & - & 44k & \textbf{27.49}\\
+& \textit{alternation} & - & 44k & 25.64\\
+\hline
+\rectangle{blue}& \textit{self-paced} & 0.99 & 48k & 25.76 \\
+\rectangle{green}& \textit{\underline{self-paced}} & \underline{0.995} & \underline{48k} & \underline{25.92} \\
+\rectangle{yellow}& \textit{self-paced} & 0.999 & 40k & \textbf{26.28} \\
+\rectangle{red}& \textit{self-paced} & 0.9995 & 28k & 25.42 \\
+\bottomrule
+\end{tabular}
+\caption[Scores of several values of smoothing coefficient.]{\textsc{Bleu} scores on the \textsc{Gl} test set of our method with several values of the smoothing coefficient, $w$. We denote in bold the best result among our methods, and among the baseline ones, and we underline our chosen value for $w$.}
+\label{tab:results-app-smoothing}
+\end{table}
+
+In Figure~\ref{fig:KL_div_smoothing} we show the average weight variation between all weight matrices when experimenting on a 2-to-1 setup (\textsc{Gl}-\textsc{Pt}-to-\textsc{En}) using default hyper-parameters, with various values of the smoothing weight $w$. In Table~\ref{tab:results-app-smoothing} we present the corresponding scores, which we compare to \textit{shuffled} and \textit{alternation}. We can see that increasing $w$ produces a more regular weight-variation curve, and also accelerates training without much loss in test score (see ``Updates'' column). Nonetheless, although some of the smoothing values produce better scores than a simple \textit{alternation} of monolingual batches, none of them improve over the multilingual \textit{shuffled} batches. We select a $w=0.995$ for our main experiments as a balance between translation quality and training speed, while still maintaining a regular weight variation curve.
+
+
+% ----------------------------------------------------------
+\subsection{Importance of Previous Weight Variation}
+\label{subsec:dyn-alpha}
+
+\begin{table}[htb]
+\centering
+% \small
+\begin{tabular}{l c c c}
+\toprule
+\textbf{System} & \textbf{$\alpha$} & \textbf{Steps} & \textbf{\textsc{Bleu}} \\
+\midrule
+\textit{shuffled} & - & 44k & \textbf{27.49}\\
+\textit{alternation} & - & 44k & 25.64\\
+\hline
+\textit{self-paced} & 0.9 & 48k & 11.12 \\
+\textit{self-paced} & 0.95 & 48k & 11.91\\
+\textit{\underline{self-paced}} & \underline{1.0} & \underline{48k} & \textbf{\underline{25.92}}\\
+\textit{self-paced} & 1.1 & 40k & 25.04\\
+\textit{self-paced} & 1.2 & 44k & 25.37\\
+\bottomrule
+\end{tabular}
+\caption[Scores of several values of the parameter $\alpha$.]{\textsc{Bleu} scores on the LRL test set of our method with several values of the importance hyper-parameter $\alpha$, with $w=0.995$. We denote in bold the best result among our methods, and among the baseline ones, and we underline our chosen value for $\alpha$.}
+\label{tab:results-app-alpha}
+\end{table}
+
+Similarly, we also experiment with the value of $\alpha$, a hyper-parameter to weight the importance of the previous weight variation when comparing steps $t$ and $t-1$ (line 8 in Algorithm~\ref{alg:dynamic_sampling}). In Table~\ref{tab:results-app-alpha} we show the results of training with our selected value of $w=0.995$ and various values for $\alpha$. We observe best results without any additional weighting of the previous variation, and therefore we select for our main experiments $\alpha = 1$.
+
+
+% ----------------------------------------------------------
+\subsection{Training with HRL Warmup Steps}
+\label{subsec:dyn-hrl_warmup}
+
+\begin{table}[htb]
+\centering
+% \small
+\begin{tabular}{l c c c}
+\toprule
+\multirow{2}{*}{\textbf{System}} & \textbf{HRL} & \multirow{2}{*}{\textbf{Steps}} & \multirow{2}{*}{\textbf{\textsc{Bleu}}} \\
+& \textbf{warmup} & & \\
+\midrule
+\textit{alternation} & no & 36k & 24.92 \\
+\textit{alternation} & yes & 44k & \textbf{26.04} \\
+\midrule
+\textit{\underline{self-paced}} & \underline{no} & \underline{48k} & \underline{25.92} \\
+\textit{self-paced} & yes & 48k & \textbf{26.16} \\
+\bottomrule
+\end{tabular}
+\caption[Scores of the role of HRL warmup.]{\textsc{Bleu} scores on the LRL test set of our method when observing the role of HRL warmup, with $\alpha=1$ and $w=0.995$. We denote in bold the best result in the comparison methods, as well as in our method, and underline our chosen final technique.}
+\label{tab:results-app-warmup}
+\end{table}
+
+Due to the effect of the learning rate warmup steps on weight variation during the first 8k steps of training, we also consider starting training the two methods with monolingual batches (\textit{alternation} and \textit{self-paced}) exclusively on the HRL, which simulates a pre-training regime. We show in Table~\ref{tab:results-app-warmup} the effects of HRL warmup between each of these two methods. We observe \textit{alternation} benefits significantly (+1 \textsc{Bleu} points) from HRL warmup, but our \textit{self-paced} method much less noticeably. We do not consider HRL warmup to produce a positive balance between complexity and score improvement for our method, so we do not perform it in our main experiments. 
+
+
+% ----------------------------------------------------------
+\subsection{Amount of Task Switches and Balancing}
+\label{subsec:dyn-task_switches}
+
+\begin{figure}[htb!] % Figure from "Amount of Task Switches and Balancing"
+    \centering
+    \includegraphics[width=0.98\textwidth]{images/self-paced/0.995_switches-and-tasks.png}
+    \caption{Amount of task switches and percentage of training on the LRL (\textit{task 1}).}
+    \label{fig:task_switches}
+\end{figure}
+
+In Figure~\ref{fig:task_switches} we show the amount of task switches in training, averaged over 100 steps, where \textit{task 1} is the LRL. We can see that on this \textsc{Gl}-\textsc{Pt}$\rightarrow$\textsc{En} model, after initial learning rate warmup steps, our method settles on one third of the training batches consisting of the LRL and two thirds on the HRL.
+
+
+% ----------------------------------------------------------
+\subsection{Hyper-Parameter Search}
+\label{subsec:dyn-regularization}
+
+Finally, we search for the appropriate level of regularization to apply to our approach. We consider all four 2-to-1 MNMT systems described in Section~\ref{subsec:dyn-corpora}. For each of the methods compared (\textit{shuffled}, \textit{alternation}, and \textit{self-paced}) we train a model with default hyper-parameters and another model with more regularized ones (Chapter~\ref{chapter:eamt-icon}), which we described in Section~\ref{subsec:dyn-architecture}, and present the average scores of all HRL-LRL-to-\textsc{En} systems.
+
+\begin{table}[htb] % ARA: neubig with LSTMS gets a 21.9, wang a 22.4, and aharoni (with plenty more languages) a 23.7 BLEU.
+\centering
+% \small
+\begin{tabular}{l r r r}
+    \toprule
+    \textbf{System} & \textbf{\textsc{Bleu}} & \textbf{COMET} & \textbf{Steps} \\
+    \cmidrule(lr){1-1} \cmidrule(lr){2-4}
+    \textit{shuffled} & 22.1 & 64.7 & \textbf{36.0k} \\
+    ~~~+ regularization & \textbf{25.3} & \textbf{69.2} & 38.5k \\
+    \cmidrule(lr){1-1} \cmidrule(lr){2-4}
+    \textit{alternation} & 20.9 & 63.2 & \textbf{35.0k} \\
+    ~~~+ regularization & \textbf{24.4} & \textbf{68.0} & 39.5k \\
+    \cmidrule(lr){1-1} \cmidrule(lr){2-4}
+    \textit{self-paced} & 21.2 & 63.8 & 49.0k \\
+    ~~~+ regularization & \textbf{24.6} & \textbf{68.5} & \textbf{36.0k} \\
+    \bottomrule
+\end{tabular}
+\caption[Scores of standard and increased regularization.]{Average \textsc{Bleu} scores on the test sets of the four LRLs on 2-to-1 setups for the three methods for multilingual training, with standard and increased regularization
+(best scores in bold).}
+\label{tab:results-main-regularization}
+\end{table}
+
+The average \textsc{Bleu} scores over the four LRL tests sets of each model are shown in Table~\ref{tab:results-main-regularization}. Training with more regularization improves all three methods by 3 to 3.5 \textsc{Bleu} points. On this 2-to-1 setup we obtain better results when training with multilingual \textit{shuffled} batches, and a small improvement of \textit{self-paced} versus an \textit{alternation} of monolingual batches.
+All regularized models methods reach their highest \textsc{Bleu} score at a very similar number of steps, although when training with more aggressive regularization, we observe a noticeable improvement in speed in the \textit{self-paced} method.
+Finally, we note that the more regularized models, using the \hp\ that we proposed in Chapter~\ref{chapter:eamt-icon}, improve over the scores of previous studies on the same data \citep{neubig-hu-2018-rapid,aharoni-etal-2019-massively,wang-etal-2020-balancing}.
+
+% ----------------------------------------------------------
+\subsection{Comparison of 2-to-1 and 8-to-1 Training}
+\label{subsec:dyn-results}
+
+Previously we have empirically determined the best \hp\ for our system and observed that increased regularization improves scores. In Table~\ref{tab:results-main-two-eight} we present the scores of models trained on the four 2-to-1 setups (presented in Section~\ref{subsec:dyn-corpora}) by order of increasing absolute size of the LRL-EN dataset, as well as an 8-to-1 setup, which includes all the tasks. As in Section~\ref{subsec:dyn-regularization}, we compare three methods: \textit{shuffled}, \textit{alternation}, and our \textit{self-paced} method.
+
+\begin{table*}[htb!]
+	\centering
+        \small % ARA: not ideal, but if need for space 
+	\begin{tabular}{E>{\scriptsize}HlDDlDD}
+        \toprule
+        
+        \multirow{2}{*}{\textbf{Task}} & \multirow{2}{*}{\textbf{\small{Method}}} & \multicolumn{3}{c}{\textbf{2-to-1 Training}} & \multicolumn{3}{c}{\textbf{8-to-1 Training}} \\
+                           & & \textbf{\textsc{Bleu}}               & \textbf{COMET} & \textbf{Step} & \textbf{\textsc{Bleu}}   & \textbf{COMET} & \textbf{Step} \\
+        % \midrule
+        \cmidrule(lr){1-2} \cmidrule(lr){3-5} \cmidrule(lr){6-8}
+        \multirow{3}{*}{\textsc{Be}$\rightarrow$ \textsc{En}} & \textit{shuffled}        & \textbf{21.7} \scriptsize{$(\pm 1.3)$} & \textbf{63.8} & 48k & \textbf{20.0} \scriptsize{$(\pm 1.4)$} & 61.4 & \textbf{64k} \\
+                           & \textit{alternation}     & 19.8 \scriptsize{$(\pm 1.2)$}          & 61.5          & 44k & 18.7 \scriptsize{$(\pm 1.3)$}          & 61.3 & 120k           \\
+                           & \textit{self-paced}         & 20.5 \scriptsize{$(\pm 1.3)$}          & 62.8          & \textbf{32k} & 19.7 \scriptsize{$(\pm 1.3)$}          & \textbf{61.8} & 128k \\
+        % \hline
+        \cmidrule(lr){1-2} \cmidrule(lr){3-5} \cmidrule(lr){6-8}
+        \multirow{3}{*}{\textsc{Az}$\rightarrow$ \textsc{En}} & \textit{shuffled}        & \textbf{15.6} \scriptsize{$(\pm 1.0)$} & \textbf{66.0} & \textbf{32k} & 14.3 \scriptsize{$(\pm 1.0)$}          & \textbf{64.4} & 144k \\
+                           & \textit{alternation}     & 14.4 \scriptsize{$(\pm 1.0)$}          & 63.9          & 44k & \textbf{16.6} \scriptsize{$(\pm 1.0)$}          & 62.9         & \textbf{140k} \\
+                           & \textit{self-paced}         & 14.5 \scriptsize{$(\pm 1.0)$}          & 64.9          & 48k & 14.4 \scriptsize{$(\pm 1.0)$} & 64.0          & 150k\\
+        % \hline
+        \cmidrule(lr){1-2} \cmidrule(lr){3-5} \cmidrule(lr){6-8}
+        \multirow{3}{*}{\textsc{Gl}$\rightarrow$ \textsc{En}} & \textit{shuffled}        & \textbf{30.2} \scriptsize{$(\pm 1.2)$}          & 70.9          & 50k & \textbf{31.9} \scriptsize{$(\pm 1.3)$} & \textbf{72.8} & \textbf{92k} \\
+                           & \textit{alternation}     & 30.0 \scriptsize{$(\pm 1.2)$}          & 71.0         & 50k & 30.4 \scriptsize{$(\pm 1.2)$}           & 71.3         & 136k \\
+                           & \textit{self-paced}         & \textbf{30.2} \scriptsize{$(\pm 1.1)$} & \textbf{71.2} & \textbf{44k} & 30.7 \scriptsize{$(\pm 1.2)$}          & 72.0         & 150k \\
+        % \hline
+        \cmidrule(lr){1-2} \cmidrule(lr){3-5} \cmidrule(lr){6-8}
+        \multirow{3}{*}{\textsc{Sk}$\rightarrow$ \textsc{En}} & \textit{shuffled}        & \textbf{33.6} \scriptsize{$(\pm 0.8)$} & \textbf{76.2} & 24k & \textbf{33.9} \scriptsize{$(\pm 0.9)$} & \textbf{75.4} & \textbf{32k} \\
+                           & \textit{alternation}     & 33.4 \scriptsize{$(\pm 0.8)$}          & 75.3          & \textbf{20k} & 31.8 \scriptsize{$(\pm 0.9)$}          & 73.5  & 144k        \\
+                           & \textit{self-paced}         & 33.3 \scriptsize{$(\pm 0.9)$}          & 75.3          & \textbf{20k} & 31.9 \scriptsize{$(\pm 0.9)$}          & 74.0      & 128k    \\     
+
+        \cmidrule[1.5pt](lr){1-2} \cmidrule[1.5pt](lr){3-5} \cmidrule[1.5pt](lr){6-8}
+        \multirow{3}{2cm}{\textit{Avg.\ of\\the four\\LRLs}} & \textit{shuffled} & \textbf{25.3} & \textbf{69.2} & 39k & \textbf{25.0} & \textbf{69.0} & \textbf{83k} \\
+        & \textit{alternation} & 24.4 & 68.0 & 40k & 24.4 & 67.3 & 135k \\
+        & \textit{self-paced} & 24.6 & 69.0 & \textbf{36k} & 24.2 & 68 & 139k \\
+
+        \bottomrule
+	\end{tabular}
+	\caption[Main results of the three methods compared]{Results of the three methods compared on four 2-to-1 setups and an 8-to-1 setup, as well as the number of steps (Step) necessary to obtain the highest scores. We use our stronger regularization hyper-parameters (as in Table~\ref{tab:results-main-regularization}), and denote in bold the best score in each metric for each task.}
+	\label{tab:results-main-two-eight}
+\end{table*}
+
+Introducing more source languages does not improve scores in either of the three methods for MNMT training, although we observe a small negative effect on higher-resourced LRLs, which has been reported previously \citep{neubig-hu-2018-rapid,aharoni-etal-2019-massively}. More specifically, the average of all three methods decreases or remains the same with going from a 2-to-1 setting to an 8-to-1 setting, although for \textit{shuffled} we can see that the two higher-resourced LRL (\textsc{Gl} and \textsc{Sk}) benefit from more source languages, +1.7 and +0.3 \textsc{Bleu} points respectively.
+\textit{Self-paced} tends to perform better than \textit{alternation} on 2-to-1, but is more severely affected on an 8-to-1 setup: \textit{alternation} improves on two languages when training on an 8-to-1 setup (\textsc{Az} and \textsc{Gl}, +2.2 and +0.4 \textsc{Bleu} points), while \textit{self-paced} only on one (\textsc{Gl}, +0.5 \textsc{Bleu} points), and the change from a 2-to-1 setting to an 8-to-1 setting on the average across the four languages for the \textit{alternation} method is 0 and -0.7 , as measured by \textsc{Bleu} and COMET respectively, and for \textit{self-paced} it is -0.4 and -1.
+Both of these methods, which rely on monolingual steps, clearly underperform with respect to \textit{shuffled}, which is trained with multilingual batches.
+
+Additionally, in the 2-to-1 case, the difference between \textit{shuffled} and \textit{self-paced} decreases as the absolute size of the LRL$\rightarrow$\textsc{En} dataset increases, but in the 8-to-1 case, the difference increases as the dataset size also increases (1.2, 1.1, 0.0, 0.3 \textsc{Bleu} points and 0.3, -0.1, 1.2, 2, respectively, with the following LRL sizes: 4, 6, 10, and 31k lines).
+
+This indicates that with a small amount of training tasks, the more available data, the less important the sampling method is, but with many training tasks a \textit{self-paced} selection of the balancing of the data becomes more important for lower-resourced datasets.
+
+Regarding convergence speed, we measure the amount of steps that each model requires in order to reach its highest \textsc{Bleu} scores. We observe that all three methods train in nearly the same speed on the 2-to-1 case, but on the 8-to-1 case we observe that training with monolingual batches, regardless of the balancing of the tasks, results in a much slower training. This is likely due to either the model forgetting what it learned the last time it trained on a given task, or to the monolingual steps resulting in weights that are less useful to the other tasks.
+
+% = = = = = = = = = = = = = = = = = = = = = = = = = = =
+\section{Analysis}
+\label{sec:dyn-analysis}
+
+In this section we will analyze why our \textit{self-paced} method does not outperform training with multilingual batches uniformly sampled from all datasets (\textit{shuffled}).
+
+In Table~\ref{tab:dyn-analysis} we provide the percentage of the total amount of steps that an 8-to-1 model should train on the HRL and LRL (rows 1, 2, and 3), and only on each LRL (rows 4, 5, and 6), depending on three different data balancing criteria. Firstly, we compute the amount of steps if we did not perform balancing of the data (rows 1 and 4), which is equivalent to the percentage of the total training data that each dataset accounts for. Secondly, when performing a uniform balancing, where all the datasets are balanced to be the same size, which is the balancing used by \textit{shuffled} and \textit{alternation} (rows 2 and 5). Thirdly, the balancing of the data that our \textit{self-paced} method actually does, obtaining the results of the 8-to-1 column in Table~\ref{tab:results-main-two-eight}.
+
+We can observe that our method may not result in sufficient amount of training for neither of the LRLs (rows 4-6): the model trains on all of them for a smaller amount of steps than uniform scaling would reach (12.5\% of the steps). Since 12.5\% is the is the exact proportion of data on which \textit{shuffled} is trained, obtaining the best results, our method likely should train for more on the LRLs. Overall, our \textit{self-paced} 8-to-1 model dedicates 43\% of its training to LRLs: this indicates that our competence measure is too strongly dependent on the amount of training data. In other words, if a task contains a small amount of data, then our model learns it easily, which according to our measure means that the smoother KL divergence between steps flattens out, and therefore our method considers that the task is well learned.
+
+% As additional analysis, we trained a \textsc{Gl}-\textsc{Pt}-to-\textsc{En} by building the batches using the inverse proportion of parameter variation from Algorithm~\ref{alg:dynamic_sampling}, which results in the model training on the LRL for more steps than on the HRL. This resulted in a score on the test set of 30.9 \textsc{Bleu} points, as compared with the scores between 30.0 and 30.2 from our previous three methods (see \textsc{Gl}$\rightarrow$\textsc{En} on Table~\ref{tab:results-main-two-eight}). This provides further evidence to our explanation that our proposed self-paced method does not result in enough training for the LRL.
+
+\begin{table}[htb!] 
+\centering
+\begin{tabular}{lrrrr}
+    \toprule
+    
+    \textbf{Data} & \textbf{\textsc{Be}-\textsc{Ru}$\rightarrow$\textsc{En}} & \textbf{\textsc{Az}-\textsc{Tr}$\rightarrow$\textsc{En}} & \textbf{\textsc{Gl}-\textsc{Pt}$\rightarrow$\textsc{En}} & \textbf{\textsc{Sk}-\textsc{Cs}$\rightarrow$\textsc{En}} \\
+    \textbf{Balancing} & E. Slavic & C. Turkic & W. Romance & W. Slavic \\
+    \cmidrule(lr){1-1} \cmidrule(lr){2-5}
+
+    \textbf{\textsc{Hrl} + \textsc{Lrl}} & & & & \\
+    no & 33.9 & 30.0 & 9.9 & 26.2 \\
+    uniform & 25.0 & 25.0 & 25.0 & 25.0 \\
+    \textit{self-paced} & 28.5 & 27.9 & 19.0 & 24.5 \\
+    
+    \cmidrule(lr){1-1} \cmidrule(lr){2-5}
+
+    \textbf{\textsc{Lrl}} & & & & \\
+    no & 0.7 & 0.9 & 1.6 & 9.8 \\
+    uniform & 12.5 & 12.5 & 12.5 & 12.5 \\
+    \textit{self-paced} & 12.2 & 10.2 & 9.5 & 10.9 \\ % 43% only
+    
+    \bottomrule
+\end{tabular}
+\caption[Percentage of steps of an 8-to-1 model.]{Percentage of the total amount of steps that an 8-to-1 model should train on each HRL-LRL pair and each LRL, according to three data balancing methods: i) the true proportion of the data (that is, no balancing), ii) a uniform proportion of the data, and iii) what our \textit{self-paced} method actually does.}
+\label{tab:dyn-analysis}
+\end{table}
+
+Furthermore, if we observe the first three rows of Table~\ref{tab:dyn-analysis}, we see that our method does not result in the training of the model being equally distributed between all the HRL-LRL pairs: an equal proportion would be 25\% of the steps to train on each pair. Instead, our method trains for more on the \textsc{Hrl} + \textsc{Lrl} pairs that contain more data, and less on the lower-resourced ones (compare row 1 and 3). This further confirms our explanation that our competence measure relies too much on the size of the dataset of a given task, and is not an optimal metric to measure the generalization capabilities in a task of a model. 
+
+% Finally, in order to check whether the quality of the weight updates was lower due to our method training with monolingual batches, we trained an 8-to-1 model using our \textit{self-paced} method, while training with multilingual batches. We achieve this by balancing each tasks' size according to the softmaxed per-task KL divergence (hence changing line 10 in Algorithm~\ref{alg:dynamic_sampling}), and calculate the per-task gradients individually with each micro-batch. From these per-task gradients we obtain the per-task competence measure as in line 9, and perform the weight update by accumulating the computed gradients of all tasks. While this method resulted in a slower training time (due to the additional backward steps), it produced worse results than our original \textit{self-paced} method. We conclude that the reason why our method produced worse results than \textit{shuffled} is not due to its monolingual batches, but more likely due to its balancing of the data, resulting from its competence measure, as we explain above.
+
+
+% = = = = = = = = = = = = = = = = = = = = = = = = = = =
+\section{Conclusion}
+\label{sec:dyn-conclusion}
+
+In this chapter we have presented a self-paced method to balance tasks in a many-to-one MNMT system by monitoring the average per-task weight variation across steps, with the objective of not over-training on tasks in which the model is competent, and better allocating resources to tasks in which the model is less competent. Our method carries only a very modest computational overhead. However, we have observed that a multilingual, uniform balancing of all tasks outperforms our method both on 2-to-1 and 8-to-1 setups. The effectiveness of a temperature-based data balancing strategy is yet to be explored.
+
+A limitation of our method may be that measuring the weight variation between two consecutive steps might result in too small a value, with too many oscillations even with the use of smoothing. Additionally, we have shown that as the amount of training tasks increases, performing single-task steps is counter-productive, both in quality and in speed. In the future, we hope to extend our method to assemble multilingual batches based on the per-task weight variation in order to solve this issue.
+% (1) it may be a good idea to have multilingual batches and that (2) preliminary experiments have not yet been conclusive.

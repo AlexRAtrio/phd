@@ -1,0 +1,487 @@
+\cleardoublepage
+\chapter[A Simplified Training Pipeline for Low-Resource and Unsupervised MT]{A Simplified Training Pipeline\\for Low-Resource and\\Unsupervised MT\footnote{This work was performed in collaboration with Alexis Allemann and Ljiljana Dolamic, and published in \citet{atrio2023simplified}. Alexis Allemann worked on the training of the models.}}
+\label{chapter:simplified-pipeline}
+
+\vspace{1cm} % because it's a long title
+
+Training neural MT systems for low-resource language pairs or in unsupervised settings (i.e.\ with no parallel data) often involves a large number of auxiliary systems. These may include parent systems trained on higher-resource pairs and used for initializing the parameters of child systems, multilingual systems for neighboring languages, and several stages of systems trained on pseudo-parallel data obtained through back-translation.  In this chapter, we propose a simplified pipeline, which we compare to the best submissions to the WMT 2021 Shared Task on Unsupervised MT and Very Low Resource Supervised MT.  Our pipeline only needs two parents, two children, one round of back-translation for low-resource directions and two for unsupervised ones and obtains better or similar scores when compared to more complex alternatives.
+
+After showing in this chapter that various techniques commonly used in low-resource NMT are often used superfluously, in the next two chapters of Part~\ref{part:multitasking} we will study whether a more sophisticated approach to multitasking (Chapter~\ref{chapter:wmt21}) and multilingual training (Chapter~\ref{chapter:dyn-scheduling}) can prove beneficial in a low-resource setting.
+
+
+% ====================================================
+\section{Introduction}
+\label{sec:introduction}
+
+Several known techniques enable the design of neural MT systems with little or no parallel data for the source and target languages.  Among them are the initialization with a parent model trained on parallel data from related languages \citep{zoph-etal-2016-transfer,kocmi-bojar-2018-trivial} and repeated cycles of back-translation of monolingual data that create pseudo-parallel corpora used for training \citep{sennrich-etal-2016-improving,hoang-etal-2018-iterative}. 
+When designing a very low-resource or unsupervised system, many practitioners rightfully consider as a guideline the best-performing systems found in several shared tasks, such as WMT Shared Task on Unsupervised MT and Very Low Resource Supervised MT \citep{fraser-2020-findings,libovicky-fraser-2021-findings,wellerdimarco-fraser:2022:WMT2}, where teams compete in order to achieve the highest translation quality among them.
+While these systems typically do obtain very high scores, in this chapter we show that the pipelines of the highest-scoring systems in this task may be unnecessarily complex, and they can be substantially simplified while still achieving comparable results.
+Our research sheds light on designing more efficient NMT systems, considering the balance of cost (in training time and complexity) and benefit that commonly used techniques have, when used in conjunction with each other. 
+
+To solve this shared task, high-resource parent models have been leveraged to initialize child models for low-resource languages, which in turn have been used to warm-start the training for unsupervised directions.  However, the submissions to the above-mentioned shared task typically developed several dozen models, with numerous parent/child models in both directions as well as increasingly better models trained on several rounds of back-translated data. These models were finally ensembled for best results.
+
+For the 2021 edition of the task, the unsupervised language pair was Lower Sorbian--German (DSB-DE), with parallel data only available for testing, while the low-resource pair was Upper Sorbian--German (HSB-DE).  A large amount of German--Czech (DE-CS) parallel or monolingual data is available to train parent models, due to the similarity of Sorbian dialects to Czech. Moreover, given the similarity of the two Sorbian dialects, child low-resource models can become parents of ``grandchild'' systems for the unsupervised task.  As a result, these systems are quite complex, which raises the question: up to which point can these architectures be simplified with virtually no loss of performance?
+
+Our study answers this question by presenting a simpler pipeline than the ones submitted to the shared task, which reaches superior or comparable scores to the ones from the highest-scoring teams.  In our pipeline,
+% ARA: added below as per R#2
+we apply the same selection and filtering of data as the best-performing team
+% that we compare ourselves with, 
+for comparability.
+We train high-resource parent models on authentic parallel data in two directions (CS$\leftrightarrow$DE), and then use them to initialize child low-resource models (HSB$\leftrightarrow$DE).  We improve these systems with one round of back-translated monolingual data, and finally use them to initialize systems and to produce back-translated data for the unsupervised pair (DSB$\leftrightarrow$DE). 
+More specifically, our simplifications are the following\footnote{We make public the configuration files that create these systems within the OpenNMT-py framework (\href{https://github.com/AlexRAtrio/simplified-pipeline}{github.com/AlexRAtrio/simplified-pipeline}).}:
+\begin{enumerate}\setlength{\itemsep}{-1pt}
+    \item only training from one initialization per parent-child-grandchild;
+    \item no multitasking and no multilingual models;
+    \item length-based filtering of back-translated data instead of language model-based one;
+    \item no monolingual data and only moderate amount of authentic parallel data for high-resource parent models;
+    \item a single round of back-translation for low-resource directions and two for unsupervised directions;
+    \item same subword vocabulary for all translation directions;
+    \item moderately-sized Transformer-Base instead of Big;
+    \item unique set of values for hyper-parameters such as learning rate and label smoothing.
+\end{enumerate}
+
+
+% = = = = = = = = = = = = = = = = = = = = = = = = = = =
+\section{Analysis of Submissions to the WMT21 Shared Task}
+\label{subsec:nrc-lmu}
+
+% ARA: as per R#2, more emphasis on what's the task about
+Six teams competed for the highest scores in the low-resource Upper Sorbian / German and the unsupervised Lower Sorbian / German translation tasks at the WMT 2021 Shared Tasks on Unsupervised MT and Very Low Resource Supervised MT \citep{libovicky-fraser-2021-findings}.
+The datasets used in the tasks are presented in Section~\ref{subsec:corpora} below.  The organizers scored the submissions using automatic metrics (BLEU, chrF, BERTScore) over held-out test sets.
+NRC-CNRC \citep{knowles-larkin-2021-nrc} and LMU \citep{libovicky-fraser-2021-lmu} achieved some of the highest scores in both tasks.
+Other competitive scores were achieved by CL\_RUG \citep{edman-etal-2021-unsupervised} and NoahNMT \citep{zhang-etal-2021-noahnmt}, followed at some distance by our own contribution labeled as IICT-Yverdon \citep{atrio-etal-2021-iict}.  Since no team participated in both tasks, and NoahNMT used a particularly complex pipeline with very large amounts of training data and a pre-trained BERT encoder, we decided to work towards the simplification of the NRC-CNRC and LMU 2021 pipelines.
+
+\textbf{The NRC-CNRC submission} \citep{knowles-larkin-2021-nrc} experimented with various numbers of BPE merges \citep{sennrich-etal-2016-neural} for different translation directions and for generating synthetic data for training. % on it.  
+Their final vocabularies contain 25k and 20k subwords for the supervised and unsupervised models, respectively.  They built the BPE tokenizer from upscaled HSB, CS and DE data, but without DSB. The architecture is based on Transformer-Base \citep{vaswani2017_attention}, with frequent ensembling throughout the pipeline.  They use Moore-Lewis filtering \citep{moore-lewis-2010-intelligent} of back-translated sentences.  They train parent CS$\leftrightarrow$DE models on the entire parallel CS-DE data in Table~\ref{tab:data}, with BPE-dropout \citep{provilkov-etal-2020-bpe}. From them, they initialize child HSB$\leftrightarrow$DE models, which are further fine-tuned into grandchildren DSB$\leftrightarrow$DE.
+
+The final HSB$\rightarrow$DE system from NRC-CNRC is an ensemble of eight different models. Six of them are children and grandchildren of CS-DE models, and two are multilingual CS-DE and HSB-DE models (with no transfer learning). Among the other six, there are different values for hyper-parameters like learning rate or label smoothing. After training with various filtering strategies for back-translated sentences, Moore-Lewis filtering was found to perform best, although differences are generally smaller than 1 \textsc{Bleu} point.  Some models are fine-tuned only with back-translations, or only authentic data, or both. For DE$\rightarrow$HSB translation, the translation is generated with an ensemble of seven systems.
+The final NRC-CNRC submission to the DSB$\rightarrow$DE unsupervised task is an ensemble of two grandchild systems trained with different back-translated corpora, and for DE$\rightarrow$DSB it is an ensemble of four grandchildren, with different rounds of back-translation, different learning rates, and at least one different CS-DE parent model.
+
+\textbf{The LMU submission} \citep{libovicky-fraser-2021-lmu} starts with a BPE tokenizer with 16k merges, on the entire HSB, DE, CS and DSB data. Parent Transformer-Base CS$\leftrightarrow$DE models are trained on the entire CS-DE parallel data, which is filtered by length and sentences that are not Czech or German. 
+To this authentic data, they add 20M lines of monolingual CS and DE respectively for back-translation, which they use to train another set of parent models with Transformer-Big, sampling and tagged back-translation. Child HSB$\rightarrow$DE and DE$\rightarrow$HSB models (also Transformer-Big) are trained from CS-DE parents, first on authentic parallel data.  Then, they are used to iteratively back-translate 15M lines of DE and the entire HSB monolingual data for four rounds, with a new model initialization for each round. To obtain DSB$\rightarrow$DE and DE$\rightarrow$DSB grandchildren systems, iterative back-translation is performed for eight rounds, initialized from the respective HSB/DE Transformer-Big child systems.
+
+A similar shared task was again organized at WMT 2022, including HSB$\leftrightarrow$DE and DSB$\leftrightarrow$DE translation \citep{wellerdimarco-fraser:2022:WMT2}.  Additional parallel HSB-DE data was provided, increasing the total to about 0.5 million lines, which likely increased scores for the low-resource supervised tasks HSB$\leftrightarrow$DE.  Moreover, new tracks were introduced so that all directions between HSB, DSB, and DE were studied in both low-resource and unsupervised settings.
+
+Four teams participated in the low-resource supervised tasks, and three in the unsupervised ones. In most tasks, HuaweiTSC \citep{shapiro-etal-2022-aic} achieved by far the highest scores, thanks to a deep 35-layer encoder, 6-layer decoder Transformer \citep{wei-etal-2021-hw} and a parent multilingual model trained on vast amounts of data (including 55M lines of DE-CS, 66M lines of DE-PL, and 20M of monolingual DE).  In addition to the techniques we study in this chapter,  \citet{shapiro-etal-2022-aic} used regularized dropout \citep{liang-2021-rdrop} to improve consistency while training.  Their setup thus also consisted of numerous and expensive training steps, just as the NRC-CNRC and LMU systems to which we compare our proposal.
+
+
+\section{Proposed Pipeline}
+\label{sec:pipeline}
+
+\begin{figure*}[ht] 
+  \includegraphics[scale=0.95]{images/simplified/pipeline_v4.pdf}
+  \caption[Pipeline of implemented systems]{Pipeline of implemented systems. Solid arrows represent the parent systems used, and dashed arrows represent creation of synthetic data through back-translation. The datasets in color are those presented in Table~\ref{tab:data}. The datasets in white, to the right of dashed lines, are the back-translations (BT) generated by our systems.
+  The unsupervised models are trained with two rounds of back-translation. Figure reproduced from \citet{atrio2023simplified}.}
+  \label{fig:pipeline}
+\end{figure*}
+
+We propose a simplified training pipeline represented in Figure~\ref{fig:pipeline}, which reaches comparable or better results than the above systems.  The pipeline is minimal, in the sense that only eight systems are trained for HSB$\leftrightarrow$DE and DSB$\leftrightarrow$DE translation, including parent systems for initialization.  We show that one round of back-translation for low-resource directions and two for unsupervised ones are sufficient.   In comparison with the numerous rounds and checkpoints of the NRC-CNRC and LMU systems, our pipeline is an order of magnitude smaller.
+
+% ARA: I changed the old notation for the new below, as per R#2
+We start by training from scratch parent models DE$\rightarrow$CS\textsubscript{parent} and CS$\rightarrow$DE\textsubscript{parent} on authentic parallel data. From their best-performing checkpoint, we respectively initialize DE$\rightarrow$HSB\textsubscript{authentic} and HSB$\rightarrow$DE\textsubscript{authentic} models, which we train only on authentic parallel data.  We then use their best-performing checkpoints to generate synthetic parallel data (back-translations) by translating monolingual target data (resulting in synthetic datasets HSB\textsubscript{BT}-DE\textsubscript{mono} and DE\textsubscript{BT}-HSB\textsubscript{mono}).  We initialize from the best-performing checkpoints of the previous systems new models DE$\rightarrow$HSB\textsubscript{authentic+BT} and HSB$\rightarrow$DE\textsubscript{authentic+BT}  which we train on upscaled authentic parallel data and back-translated data. 
+
+Finally, with the best-performing checkpoint of system HSB$\rightarrow$DE\textsubscript{authentic+BT}, we perform back-translation of monolingual DSB data (resulting in DE\textsubscript{BT1}-DSB\textsubscript{mono}), and train with this first round of synthetic parallel data the unsupervised DE$\rightarrow$DSB\textsubscript{unsupervised($a$)} model.  
+We use this system for the first round of back-translation in the opposite direction, of the DE part of the HSB-DE authentic data and monolingual DE (resulting in DSB\textsubscript{BT1}-DE and DSB\textsubscript{BT2}-DE\textsubscript{mono}) into DSB, on which we train the unsupervised DSB$\rightarrow$DE\textsubscript{unsupervised($a$)} model.  We then use this system for the second round of back-translation of monolingual DSB data and train another unsupervised DE$\rightarrow$DSB\textsubscript{unsupervised($b$)} model, and with it we perform a second round of back-translation of monolingual DE to train a final unsupervised DSB$\rightarrow$DSB\textsubscript{unsupervised($b$)} model.  
+
+
+% = = = = = = = = = = = = = = = = = = = = = = = = = = =
+\section{Data, Preprocessing and Systems}
+\label{sec:data-systems}
+
+% \begin{table*}[ht]
+% \centering
+% \begin{tabular}{l|lcrrrrr}
+% \hline
+% \textbf{ID} & \textbf{Name of dataset} & \textbf{Language} & \multicolumn{2}{c}{\bf Original} & \multicolumn{2}{c}{\bf After filtering} \\
+%  & & & sentences & words & sentences & words \\
+% \hline
+% \multirow{6}{1.8cm}{\textbf{\normalsize{DE-CS}}} & DGT v8 & DE-CS & 4,924 & 88,616 & 4,894 & 85,423 \\
+% % DGT v8 DE-CS & DE & 4,924 & 92,411 & 4,894 & 90,897 \\
+% & Europarl v8 & DE-CS & 569 & 13,337 & 569 & 13,337 \\
+% % Europarl v8 DE-CS & DE & 569 & 15,022 & 569 & 15,022 \\
+% & JW300 & DE-CS & 1,052 & 16,342 & 1,039 & 16,180 \\
+% % JW300 DE-CS & DE & 1,052 & 17,881 & 1,039 & 17,707 \\
+% & News Commentary v16 & DE-CS & 204 & 4,494 & 197 & 4,445 \\
+% % News Commentary v16 DE-CS & DE & 204 & 5,041 & 197 & 4,992 \\
+% & OpenSubtitles & DE-CS & 16,380 & 115,950 & 16,358 & 115,729 \\
+% % OpenSubtitles DE-CS & DE & 16,380 & 130,854 & 16,358 & 130,606 \\
+% & WMT-News & DE-CS & 20 & 438 & 20 & 437 \\
+% % WMT-News DE-CS & DE & 20 & 498 & 20 & 498 \\
+% \hline
+% \multirow{2}{1.8cm}{\textbf{\normalsize{DE-HSB}}} & WMT 2020 Train & DE-HSB & 60 & 741 & 60 & 741 \\
+% % WMT 2020 Train DE-HSB & DE & 60 & 829 & 60 & 829 \\
+% & WMT 2021 Train & DE-HSB & 88 & 1,266 & 88 & 1,266 \\
+% % WMT 2021 Train DE-HSB & DE & 88 & 1,430 & 88 & 1,430 \\
+% \hline
+% \multirow{3}{1.8cm}{\textbf{\normalsize{HSB}}}  & WMT20 Sorbian Institute  & HSB & 340 & 5,951 & 340 & 5,951 \\
+%  & WMT20 Web & HSB & 134 & 2,137 & 133 & 2,137 \\
+%  & WMT20 Witaj & HSB & 222 & 3,236 & 222 & 3,234 \\
+% \hline
+% \textbf{\normalsize{DSB}} & WMT21 Monolingual & DSB & 145 & 2,381 & 145 & 2,381 \\
+% \hline
+% \textbf{\normalsize{DE}} & WMT21 News Crawl 19 & DE & 1,500 & 41,907 & 1,500 & 41,907 \\
+% \hline
+
+% \end{tabular}
+% \caption{Monolingual and parallel corpora with their languages and numbers of lines (sentences) and words, before and after filtering, in thousands. For the bilingual corpora we only give the values of the DE side.}
+% \label{tab:data}
+% \end{table*}
+
+\begin{table*}[ht] % ARA: with new notation column of language and ID is identical, so I merge them
+\centering
+\begin{tabular}{l|lrrrrr}
+\hline
+\textbf{Language} & \textbf{Name of dataset} & \multicolumn{2}{c}{\bf Original} & \multicolumn{2}{c}{\bf After filtering} \\
+ & &  sentences & words & sentences & words \\
+\hline
+\multirow{6}{1.8cm}{\textbf{\normalsize{DE-CS}}} & DGT v8 & 4,924 & 88,616 & 4,894 & 85,423 \\
+% DGT v8 DE-CS & DE & 4,924 & 92,411 & 4,894 & 90,897 \\
+& Europarl v8 & 569 & 13,337 & 569 & 13,337 \\
+% Europarl v8 DE-CS & DE & 569 & 15,022 & 569 & 15,022 \\
+& JW300 & 1,052 & 16,342 & 1,039 & 16,180 \\
+% JW300 DE-CS & DE & 1,052 & 17,881 & 1,039 & 17,707 \\
+& News Commentary v16 & 204 & 4,494 & 197 & 4,445 \\
+% News Commentary v16 DE-CS & DE & 204 & 5,041 & 197 & 4,992 \\
+& OpenSubtitles & 16,380 & 115,950 & 16,358 & 115,729 \\
+% OpenSubtitles DE-CS & DE & 16,380 & 130,854 & 16,358 & 130,606 \\
+& WMT-News & 20 & 438 & 20 & 437 \\
+% WMT-News DE-CS & DE & 20 & 498 & 20 & 498 \\
+\hline
+\multirow{2}{1.8cm}{\textbf{\normalsize{DE-HSB}}} & WMT 2020 Train & 60 & 741 & 60 & 741 \\
+% WMT 2020 Train DE-HSB & DE & 60 & 829 & 60 & 829 \\
+& WMT 2021 Train & 88 & 1,266 & 88 & 1,266 \\
+% WMT 2021 Train DE-HSB & DE & 88 & 1,430 & 88 & 1,430 \\
+\hline
+\multirow{3}{1.8cm}{\textbf{\normalsize{HSB}}\textsubscript{mono}}  & WMT20 Sorbian Institute  & 340 & 5,951 & 340 & 5,951 \\
+ & WMT20 Web & 134 & 2,137 & 133 & 2,137 \\
+ & WMT20 Witaj & 222 & 3,236 & 222 & 3,234 \\
+\hline
+\textbf{\normalsize{DSB}}\textsubscript{mono} & WMT21 Monolingual & 145 & 2,381 & 145 & 2,381 \\
+\hline
+\textbf{\normalsize{DE}}\textsubscript{mono} & WMT21 News Crawl 19 & 1,500 & 41,907 & 1,500 & 41,907 \\
+\hline
+
+\end{tabular}
+\caption[Monolingual and parallel corpora.]{Monolingual and parallel corpora with their languages and numbers of lines (sentences) and words, before and after filtering, in thousands. For the bilingual corpora we only give the values of the DE side.}
+\label{tab:data}
+\end{table*}
+
+% \begin{table}[ht] % ARA: SHORT VERSION OF THE TABLE
+% \centering
+% \begin{tabular}{>{\small}l|>{\small}r>{\small}r}
+% \hline
+% \textbf{ID - } & \textbf{Dataset} & \textbf{Size} \\
+% \textbf{Language} & \textbf{name} & \textbf{(sentences)}\\
+% \hline
+% \multirow{6}{1.8cm}{\textbf{\small{DE-CS}}} & DGT v8 & 4,894 \\
+% & Europarl v8 & 569 \\
+% & JW300 & 1,039 \\
+% & News Comm. v16 & 197 \\
+% & OpenSubtitles & 16,358 \\
+% & WMT-News & 20 \\
+% \hline
+% \multirow{2}{1.8cm}{\textbf{\small{DE-HSB}}} & WMT 2020 Train & 60 \\
+% & WMT 2021 Train & 88 \\
+% \hline
+% \multirow{3}{1.8cm}{\textbf{\small{HSB}}\textsubscript{mono}}  & WMT20 Sorbian Inst. & 340 \\
+%  & WMT20 Web & 133 \\
+%  & WMT20 Witaj & 222 \\
+% \hline
+% \textbf{\small{DSB}}\textsubscript{mono} & WMT21 Mono. & 145 \\
+% \hline
+% \textbf{\small{DE}}\textsubscript{mono} & WMT21 News Crawl 19 & 1,500 \\
+% \hline
+
+% \end{tabular}
+% \caption[Monolingual and parallel corpora.]{Monolingual and parallel corpora with their languages as presented in Figure~\ref{fig:pipeline}. We provide the number of lines (sentences) after filtering, in thousands.}
+% \label{tab:data}
+% \end{table}
+
+
+
+\subsection{Corpora}
+\label{subsec:corpora}
+
+The datasets we use are listed in Table~\ref{tab:data}, and the identifiers correspond to those in Figure~\ref{fig:pipeline}.  They encode the language and index number for authentic parallel DE-CS, authentic parallel DE-HSB, and monolingual HSB, DSB, and DE.
+For the CS$\leftrightarrow$DE parent models we use parallel data from DGT \citep{tiedemann-2012-parallel,steinberger-etal-2012-dgt}, Europarl \citep{koehn-2005-europarl}, JW300 \citep{agic-vulic-2019-jw300}, OpenSubtitles \citep{lison-tiedemann-2016-opensubtitles2016}, News Commentary, and WMT-News.\footnote{\href{https://www.statmt.org/wmt20/translation-task.html}{statmt.org/wmt20/translation-task.html}}
+Our HSB$\leftrightarrow$DE models use datasets from the 2020 edition of the task, with monolingual HSB data from three sources: (a)~the Sorbian Institute provided a mix of high- and medium-quality HSB data;  (b)~the Witaj Sprachzentrum provided high-quality HSB data; (c)~the Web data consists of web-scraped noisier HSB data gathered by the Center for Information and Language Processing at LMU Munich \citep{fraser-2020-findings}.  Our DSB$\leftrightarrow$DE models use only the monolingual Lower Sorbian (DSB) dataset from the 2021 shared task. 
+
+To evaluate our systems, we use the `Newstest2019-csde' as a test set for our CS$\leftrightarrow$DE models. For our HSB$\leftrightarrow$DE and DSB$\leftrightarrow$DE models we use the `devel' set from the WMT20 task during development, and `devel\_test' for final evaluations. Since the official scores of the task are calculated on an undisclosed subset of the blind test set, we cannot compare our results with the final official ones.  We will thus compare them with the scores on `devel\_test' reported by each team in their articles.
+Our two evaluation metrics are the same as in the shared task.  We use the SacreBLEU library \citep{post-2018-call} to compute \textsc{Bleu} \citep{papineni-etal-2002-bleu}.\footnote{\href{https://github.com/mjpost/sacrebleu}{github.com/mjpost/sacrebleu}, signature:\\\texttt{nrefs:1|case:mixed|eff:no|tok:13a|smooth:exp|version:2.3.1.}}
+We also use BERTScore\footnote{\href{https://github.com/Tiiiger/bert_score}{github.com/Tiiiger/bert\_score}, signature:\\\texttt{xlm-roberta-large\_L17\_no-idf\_version=0.3.12(hug\_trans=4.26.0)\_fast-tokenizer}}\citep{bertscore2019}, with the XLM-RoBERTa-Large model \citep{conneau-etal-2020-unsupervised} for translations into German, as provided with the BERTScore toolkit.
+We test the statistical significance of differences in scores at the 95\% confidence level using paired bootstrap resampling from SacreBLEU.
+
+
+\subsection{Data Filtering}
+\label{subsec:pre/post-processing}
+
+For comparison purposes, we follow closely the data preparation procedure of the NRC-CNRC team \citep{knowles-larkin-2021-nrc}. We first clean the training data with the {\tt clean\_utf8.py} script from {\tt PortageTextProcessing}.\footnote{\href{https://github.com/nrc-cnrc/PortageTextProcessing}{github.com/nrc-cnrc/PortageTextProcessing}}  Subsequently, parallel training data is filtered with the \texttt{clean-corpus-n.perl} script from Moses \citep{koehn-etal-2007-moses} to remove sentence pairs with a length ratio larger than 15. 
+Punctuation is then normalized using the {\tt normalize- punctuation.perl} script from Moses. Finally, non-breaking spaces (Unicode U+00A0 or `{\tt \textbackslash xa0}') and empty lines are deleted. 
+
+For all DE-CS parallel data and all monolingual DE and CS data, lines that contain characters which have not been observed in DE-HSB training data, WMT-News, or Europarl corpora are deleted. This is done to eliminate encoding issues and text that is clearly in other languages. The DE monolingual dataset consists of a likewise cleaned random sample of the full WMT21 News Crawl 19 corpus.  The numbers of lines after filtering are shown in the two rightmost columns of Table~\ref{tab:data}. 
+
+
+\subsection{Tokenization}
+\label{subsec:subwords_tokenization}
+
+We start tokenizing sentences into words with the Moses tokenizer: {\tt tokenizer.perl -a -l \$LNG}, where {\tt \$LNG} is {\tt cs} or {\tt de}, using the {\tt cs} code also for HSB and DSB data. Then, we use Byte Pair Encoding (BPE) \citep{sennrich-etal-2016-neural}\footnote{\href{https://github.com/rsennrich/subword-nmt}{github.com/rsennrich/subword-nmt}}
+to build a vocabulary of 20k subwords. For building the BPE models, we used all HSB-DE data, the Sorbian Institute and Witaj monolingual HSB data (but not the Web-crawled HSB data, which is too noisy), both sides of CS-DE data, and News-Commentary (DE) data.  The HSB data was upscaled twice. The same datasets were used for extracting the joint vocabulary, which was then used to tokenize the source and target sides with a BPE-Dropout rate of 0.1 \citep{provilkov-etal-2020-bpe}.
+
+In post-processing, we detokenize BPE subwords with the BPE toolkit and then with a script from Moses: \texttt{detokenizer.perl -a -l \$LNG}, where {\tt \$LNG} is {\tt cs} or {\tt de}, using the {\tt cs} code also for HSB and DSB data.
+
+
+\subsection{System Architecture}
+\label{subsec:architecture}
+
+We use Transformer models \citep{vaswani2017_attention} from the OpenNMT-py library \citep{klein-etal-2017-opennmt}
+version 2.3.0.\footnote{\href{https://github.com/OpenNMT/OpenNMT-py}{github.com/OpenNMT/OpenNMT-py}}
+We use the following default values of hyper-parameters from Transformer-Base: 6 encoder/decoder layers, 8 attention heads, Adam optimizer \citep{kingma-adam2014}, label smoothing of 0.1, dropout of 0.1, hidden layer of 512 units, and FFN of 2,048 units.  We share the vocabulary and use the same embedding matrix for both input and output languages.  The batch size is 8,192 tokens, and the maximum sequence length for both source and target is 501 tokens.  We keep OpenNMT-py's scaling factor of 2 over the learning rate.  
+% ARA: add line for hyperparameters
+We use standard values for hyper-parameters in order to maintain a simplified pipeline, although it is likely that a more regularized system could further improve scores \citep{atrio2022interaction}.
+
+We do not use any early stopping measure and train for a sufficiently large amount of steps to ensure convergence.  We train the parent CS$\leftrightarrow$DE models for 500,000 steps, and the children and grand-children ones for 100,000 steps.  To train our models we use between one and four Nvidia RTX 2080 Ti with 11 GB RAM which amounts to around 80 hours for parent models, 30 hours for children models (systems 3/4 and 5/6), and 15 hours for grandchildren models.  As better parent systems lead to better children, we trained the parents for a longer time, given also the larger parallel data available.
+
+We save checkpoints every 4,000 steps during training, and obtain the testing scores from an ensemble of the four best checkpoints in terms of \textsc{Bleu} scores on the validation data.  When testing, we use a beam size of 5 for all systems, except when indicated otherwise for back-translation. 
+
+
+% = = = = = = = = = = = = = = = = = = = = = = = = = = =
+\section{Results of the Proposed Pipeline}
+\label{sec:experiments}
+
+% ----------------------------------------------------------
+\subsection{Parent DE to and from CS Systems}
+\label{subsec:experiments-parents}
+
+We first train the DE$\rightarrow$CS\textsubscript{parent} and CS$\rightarrow$DE\textsubscript{parent} models (see Figure~\ref{fig:pipeline}) on the authentic parallel CS-DE data presented in Table~\ref{tab:data}.  The \textsc{Bleu} and BERTScore of these systems, shown in Table~\ref{tab:results-1234}, are respectively 20.2 and 22.1.
+These are comparable with the ones reported by NRC-CNRC (22--25 \textsc{Bleu} points) and with those with the same architecture appearing in the Opus-MT leaderboard\footnote{\href{https://opus.nlpl.eu/leaderboard/index.php?test=newstest2019&scoreslang=deu-ces}{opus.nlpl.eu/leaderboard/DE$\rightarrow$CS} and \href{https://opus.nlpl.eu/leaderboard/index.php?test=newstest2019&scoreslang=ces-deu}{CS$\rightarrow$DE}}, trained on OPUS parallel data \citep{tiedemann-2012-parallel} using Opus-MT-Train \citep{tiedemann-thottingal-2020-opus}.
+
+% ARA: add paragraph on additional parents from our wmt21 
+Choosing Czech for the parent model is reasonable due to its similarity with Upper and Lower Sorbian, but 
+% as we showed in our previous submission to the WMT 21 Shared Task on Unsupervised MT and Very Low Resource Supervised MT 
+we have found that this similarity is not crucial
+\citep{atrio-etal-2021-iict}. 
+%, it is not crucial to have this similarity. 
+Using a similar setup, we observed almost identical results with a Polish$\leftrightarrow$German parent model, and a loss of only 1.3 \textsc{Bleu} points with a French$\leftrightarrow$German one.
+
+% ----------------------------------------------------------
+\subsection{Child DE to and from HSB Systems}
+\label{subsec:experiments-children}
+
+We initialize the child systems DE$\rightarrow$HSB\textsubscript{authentic} and HSB$\rightarrow$DE\textsubscript{authentic} models from the highest-scoring checkpoint of the respective parent, and trained them on authentic parallel HSB-DE data.  The systems reached \textsc{Bleu} scores of 56.7 and 56.1 respectively (see Table~\ref{tab:results-1234}).
+
+% \begin{table}[ht]
+% \centering
+% \begin{tabular}{rl|rr}
+% \hline
+% \textit{Id} & \textbf{System} & \textsc{Bleu} & BERTScore \\
+% \hline
+% \textit{1} & \textbf{DE$\rightarrow$CS} & 20.2 & .936 \\
+% \textit{2} & \textbf{CS$\rightarrow$DE} & 22.1 & .938 \\
+% \textit{3} & \textbf{DE$\rightarrow$HSB} & 56.7 & - \\
+% \textit{4} & \textbf{HSB$\rightarrow$DE} & 56.1 & .975 \\
+% \hline
+% \end{tabular}
+% \caption{\textsc{Bleu} and BERTScore on \texttt{newstest2019} for CS-DE parent models and \texttt{devel\_test} for HSB-DE
+% models trained only on authentic data, 
+% % of our parent and child models, systems 1--4 in 
+% as presented in Figure~\ref{fig:pipeline}.}
+% \label{tab:results-1234}
+% \end{table}
+
+\begin{table}[ht] % ARA: I merge the "Id" column and the name
+\centering
+\begin{tabular}{l|rr}
+\hline
+\textbf{System} & \textsc{Bleu} & BERTScore \\
+\hline
+\textbf{DE$\rightarrow$CS}\textsubscript{parent} & 20.2 & .936 \\
+\textbf{CS$\rightarrow$DE}\textsubscript{parent} & 22.1 & .938 \\
+\textbf{DE$\rightarrow$HSB}\textsubscript{authentic} & 56.7 & - \\
+\textbf{HSB$\rightarrow$DE}\textsubscript{authentic} & 56.1 & .975 \\
+\hline
+\end{tabular}
+\caption[Scores for CS-DE and HSB-DE models]{\textsc{Bleu} and BERTScore on \texttt{newstest2019} for CS-DE parent models and \texttt{devel\_test} for HSB-DE models trained only on authentic data.}
+%, as presented in Figure~\ref{fig:pipeline}.}
+\label{tab:results-1234}
+\end{table}
+
+% ----------------------------------------------------------
+
+\textbf{One round of back-translation}.
+We hypothesize that due to the already existing authentic parallel data,  one round of back-translation (BT) could be sufficient.  We use the above systems to generate synthetic parallel data from monolingual DE and HSB corpora.  To generate it, we decode by sampling from the entire model distribution rather than applying beam search, following \citet{edunov-etal-2018-understanding}. As shown in Figure~\ref{fig:pipeline}, with the HSB$\rightarrow$DE\textsubscript{authentic} and DE$\rightarrow$HSB\textsubscript{authentic} systems we translate the DE\textsubscript{mono} data into HSB\textsubscript{BT}.  Similarly, we translate the HSB\textsubscript{mono} data into DE\textsubscript{BT}.  Therefore, we obtain two pseudo-parallel datasets with authentic target sides.  We apply to them the same filtering process as in Section~\ref{subsec:pre/post-processing}, %.  This is the same as for authentic parallel corpora, 
+except for a more restrictive cut-off for \texttt{clean-corpus-n.perl}, using a maximum ratio of 1.5 between sentences instead of 15.  This filtering results in the deletion of respectively 5\% and 11\% of the HSB-DE and DE-HSB pseudo-parallel datasets. 
+
+We continue training the HSB$\rightarrow$DE\textsubscript{authentic} and DE$\rightarrow$HSB\textsubscript{authentic} systems with authentic parallel HSB-DE data and the back-translated data, with the former being upscaled to match the number of lines of the latter.  We obtain respectively the systems noted HSB$\rightarrow$DE\textsubscript{authentic+BT} and DE$\rightarrow$HSB\textsubscript{authentic+BT}.  The improvements brought by this round of back-translation are only of about 1 \textsc{Bleu} point (see Table~\ref{tab:final-results}).  Our scores are similar to those reported by NRC-CNRC without inter-model ensembling (57-58 \textsc{Bleu}).  With the highest-scoring checkpoint for each of HSB$\rightarrow$DE\textsubscript{authentic+BT} and DE$\rightarrow$HSB\textsubscript{authentic+BT} we generate synthetic data for the unsupervised case by translating monolingual DSB and DE.
+
+% ----------------------------------------------------------
+
+\textbf{Iterative back-translation}.
+We found that our pipeline does not benefit from multiple rounds of back-translation thanks to an additional experiment, not included in the final pipeline.  % seems sort of obvious, no? % ARA: I agree but in my opinion it's better to make it clear
+Following \citet{libovicky-fraser-2021-lmu}, for each round of back-translation $i$ (with $i$ = $a$, $b$, $c$), systems HSB$\rightarrow$DE\textsubscript{authentic+BT($i$)} and DE$\rightarrow$HSB\textsubscript{authentic+BT($i$)} are respectively initialized from the parent models CS$\rightarrow$DE\textsubscript{parent} and DE$\rightarrow$CS\textsubscript{parent} trained on CS-DE data, instead of child systems trained on only authentic data HSB$\rightarrow$DE\textsubscript{authentic} and DE$\rightarrow$HSB\textsubscript{authentic} as performed above. Decoding and filtering remain as described above as well.  Otherwise, the first round of back-translation remains as above, and the second round results in new pseudo-parallel datasets on which we train new systems in both directions (also including upscaled authentic parallel data HSB-DE), resulting in systems HSB$\rightarrow$DE\textsubscript{authentic+BT($b$)} and DE$\rightarrow$HSB\textsubscript{authentic+BT($b$)}.  We perform a third round to obtain systems HSB$\rightarrow$DE\textsubscript{authentic+BT($c$)} and DE$\rightarrow$HSB\textsubscript{authentic+BT($c$)}.  Hence, this method differs from our main proposed pipeline % (Figure~\ref{fig:pipeline}) 
+in the usage of three rounds versus one, and the initialization of models from CS-DE parents instead of the child HSB-DE systems trained on authentic parallel data.
+
+While several studies have suggested that multiple back-translation rounds are beneficial, our findings are more nuanced.  As we observe in Table~\ref{tab:results-bt-children}, for the direction DE$\rightarrow$HSB, the first round of back-translation improves \textsc{Bleu} by 1.2 points, but afterwards scores decrease.  For the direction HSB$\rightarrow$DE, on the contrary, \textsc{Bleu} scores continue to improve with more iterations, although with diminishing returns, with a final improvement of 0.7 points. We hypothesize that this is due to the monolingual DE dataset being larger than the HSB one.
+
+% \begin{table}[ht]
+% \centering
+% \begin{tabular}{l|l|c}
+% \hline
+% \textbf{Languages} & \textbf{Back-translated data} & \textbf{\textsc{Bleu}} \\
+%                    & \textbf{used for training} & \\
+% \hline
+% \multirow{4}{1.8cm}{DE$\rightarrow$HSB} & No BT (sys.\ 3) & 56.7 \\
+%  & DE$_4$-HSB$_2$ (sys.\ 5a) & \textbf{\ \ 57.9$\star$} \\
+%  & DE$_{4a}$-HSB$_2$ (sys.\ 5b) & \textbf{\ \ 57.6$\star$} \\ % \textasciicircum
+%  & DE$_{4b}$-HSB$_2$ (sys.\ 5c) & 57.4 \\ % \textasciicircum
+% \hline
+%  \multirow{4}{1.8cm}{HSB$\rightarrow$DE} & No BT (sys.\ 4) & \ \ 56.1* \\
+%  & HSB$_3$-DE$_3$ (sys.\ 6a) & \ \ 56.5* \\
+%  & HSB$_{3a}$-DE$_3$ (sys.\ 6b) & \ \ 56.5* \\
+%  & HSB$_{3b}$-DE$_3$ (sys.\ 6c) & \textbf{56.8} \\
+% \hline
+% \end{tabular}
+% \caption{\textsc{Bleu} scores for three rounds of back-translation, with IDs of datasets.  We note in bold the highest score in each direction.
+% We denote scores that are \emph{not} significantly different per direction with the same symbol.}
+% \label{tab:results-bt-children}
+% \end{table}
+
+\begin{table}[ht] % ARA: I changed the table a bit with the new notation; I don't think naming the datasets is necessary, I just add a line in the caption
+\centering
+\begin{tabular}{l|l|c}
+\hline
+\textbf{Direction} & \textbf{System} & \textbf{\textsc{Bleu}} \\
+\hline
+\multirow{4}{0.5cm}{\small{DE$\rightarrow$HSB}} & DE$\rightarrow$HSB\textsubscript{authentic} & 56.7 \\
+ & DE$\rightarrow$HSB\textsubscript{authentic+BT($a$)} & \textbf{\ \ 57.9$\star$} \\
+ & DE$\rightarrow$HSB\textsubscript{authentic+BT($b$)} & \textbf{\ \ 57.6$\star$} \\ % \textasciicircum
+ & DE$\rightarrow$HSB\textsubscript{authentic+BT($c$)} & 57.4 \\ % \textasciicircum
+\hline
+ \multirow{4}{0.5cm}{\small{HSB$\rightarrow$DE}} & HSB$\rightarrow$DE\textsubscript{authentic} & \ \ 56.1* \\
+ & HSB$\rightarrow$DE\textsubscript{authentic+BT($a$)} & \ \ 56.5* \\
+ & HSB$\rightarrow$DE\textsubscript{authentic+BT($b$)} & \ \ 56.5* \\
+ & HSB$\rightarrow$DE\textsubscript{authentic+BT($c$)} & \textbf{56.8} \\
+\hline
+\end{tabular}
+\caption[Scores for three rounds of back-translation on HSB-DE]{\textsc{Bleu} scores for only authentic parallel data, and three rounds of back-translation: DE$\rightarrow$HSB systems are trained with DE\textsubscript{BT($i$)}-HSB\textsubscript{mono} and HSB$\rightarrow$DE systems are trained with HSB\textsubscript{BT($i$)}-DE\textsubscript{mono}.  We note in bold the highest score in each direction.  We denote scores that are \emph{not} significantly different per direction with the same symbol.}
+\label{tab:results-bt-children}
+\end{table}
+
+In contrast, \citet{libovicky-fraser-2021-lmu} observed more significant improvements over four rounds of iterative back-translation, although also with diminishing returns.  For HSB$\rightarrow$DE, their improvement was 2.7 (up to 56.1 \textsc{Bleu}), starting however from a lower score than ours (53.4) and getting half of the improvement in the first iteration.  For the DE$\rightarrow$HSB, they achieve a smaller improvement of 1.6, up to 56.5 overall, starting from 54.9.  Their highest scores are obtained after two rounds. We hypothesize that the difference between our results and theirs regarding the HSB$\rightarrow$DE direction is explained by their use of ten times more monolingual DE data, coupled with a larger architecture.  
+
+Following \citet{edunov-etal-2018-understanding} we experimented with various decoding methods for the back-translation stage.  As a comparison to the full unrestricted sampling we use in all systems, we studied restricted sampling of the top~10 candidates, as well as the dropout of 10\% of the words after standard decoding, and their combination.  For DE$\rightarrow$HSB\textsubscript{authentic+BT$(a)$} the three methods obtained nearly identical scores (57.54, 57.54, and 57.51), and none of them substantially deviated from our original method. This supports previous observations by \citet{edunov-etal-2018-understanding} showing that differences between decoding algorithms for back-translation are only noticeable when the monolingual data size is large (e.g.\ more than 8M lines).
+
+
+\subsection{Grandchild DE to and from DSB Systems}
+\label{subsec:experiments-grandchildren}
+
+In contrast with the DE$\leftrightarrow$HSB low-resource case, we hypothesize that more than one round of back-translation may be useful in the unsupervised case, due to the lack of parallel data. We used system HSB$\rightarrow$DE\textsubscript{authentic+BT} to create the pseudo-parallel dataset DE\textsubscript{BT}-DSB\textsubscript{mono}, with which we trained system\\DE$\rightarrow$DSB\textsubscript{unsupervised$(a)$}.  With this system, we generated synthetic DSB data from the DE part of the HSB-DE authentic data as well as monolingual DE, resulting in DSB\textsubscript{BT1}-DE and DSB\textsubscript{BT2}-DE\textsubscript{mono}.  For rounds $b$ and $c$ we repeated the process as with HSB-DE, initializing system DE$\rightarrow$DSB\textsubscript{unsupervised($b$)}, (and then $c$) and system DSB$\rightarrow$DE\textsubscript{unsupervised($b$)} (and then $c$), respectively from the highest-scoring checkpoint from systems DE$\rightarrow$HSB\textsubscript{authentic+BT} and HSB$\rightarrow$DE\textsubscript{authentic+BT}, and generating synthetic data with each other.  Filtering removed between 6-9\% of the lines.  The scores of the resulting systems are shown in Table~\ref{tab:results-bt-grandchildren}.
+
+% \begin{table}[ht]
+% \centering
+% % \begin{tabular}{>{\small}A|l|c}
+% \begin{tabular}{l|l|c}
+% \hline
+% \textbf{Languages} & \textbf{Back-translated data} & \textbf{\textsc{Bleu}} \\
+%                    & \textbf{used for training} & \\
+% \hline
+%  \multirow{3}{1.8cm}{DE$\rightarrow$DSB} & DE$_5$-DSB$_1$ (sys.\ 7a) & 26.1 \\
+%  & DE$_{5a}$-DSB$_1$ (sys.\ 7b) & \textbf{\ \ 29.4$\star$} \\
+%  & DE$_{5b}$-DSB$_1$ (sys.\ 7c) & \textbf{\ \ 29.5$\star$} \\
+% \hline
+% \multirow{3}{1.8cm}{DSB$\rightarrow$DE} & DSB$_{2,3}$-DE$_{2,3}$ (sys.\ 8a) & 36.5 \\ % .954
+%  & DSB$_{{2a,3a}}$-DE$_{2,3}$ (sys.\ 8b) & \textbf{\ \ 38.1*} \\ % .958
+%  & DSB$_{{2b,3b}}$-DE$_{2,3}$ (sys.\ 8c) &\textbf{\ \ 38.4*} \\ % .959
+% \hline
+% \end{tabular}
+% \caption{\textsc{Bleu} scores for three rounds of back-translation, with IDs of datasets.
+% We note in bold the highest score in each direction.
+% We denote scores that are \emph{not} significantly different per direction with the same symbol.}
+% \label{tab:results-bt-grandchildren}
+% \end{table}
+
+\begin{table}[ht]
+\centering
+% \begin{tabular}{>{\small}A|l|c}
+\begin{tabular}{l|l|c}
+\hline
+\textbf{Direction} & \textbf{System} & \textbf{\textsc{Bleu}} \\
+\hline
+ \multirow{3}{1.8cm}{\small{DE$\rightarrow$DSB}} & DE$\rightarrow$DSB\textsubscript{unsupervised($a$)} & 26.1 \\
+ & DE$\rightarrow$DSB\textsubscript{unsupervised($b$)} & \textbf{\ \ 29.4$\star$} \\
+ & DE$\rightarrow$DSB\textsubscript{unsupervised($c$)} & \textbf{\ \ 29.5$\star$} \\
+\hline
+\multirow{3}{1.8cm}{\small{DSB$\rightarrow$DE}} & DSB$\rightarrow$DE\textsubscript{unsupervised($a$)} & 36.5 \\ % .954
+ & DSB$\rightarrow$DE\textsubscript{unsupervised($b$)} & \textbf{\ \ 38.1*} \\ % .958
+ & DSB$\rightarrow$DE\textsubscript{unsupervised($c$)} &\textbf{\ \ 38.4*} \\ % .959
+\hline
+\end{tabular}
+\caption[Scores for three rounds of back-translation on DSB-DE]{\textsc{Bleu} scores for three rounds of back-translation: DE$\rightarrow$DSB systems are trained with DE\textsubscript{BT($i$)}-DSB\textsubscript{mono} and DSB$\rightarrow$DE systems are trained with DSB\textsubscript{BT($i$)}-DE\textsubscript{mono} and DSB\textsubscript{BT($i$)}-DE (the DE part of the authentic HSB-DE data).  The highest score in each direction is in bold.  Scores that are \emph{not} significantly different per direction are marked with the same symbol.}
+\label{tab:results-bt-grandchildren}
+\end{table}
+
+
+
+\begin{table*}[ht]
+\centering
+\begin{tabular}{l|c|cc|c|cc}
+\hline
+\textbf{System} & \textbf{DE$\rightarrow$HSB} & \multicolumn{2}{c|}{\textbf{HSB$\rightarrow$DE}} & \textbf{DE$\rightarrow$DSB} & \multicolumn{2}{c}{\textbf{DSB$\rightarrow$DE}} \\
+& \textsc{Bleu} & \textsc{Bleu} & BERTScore & \textsc{Bleu} & \textsc{Bleu} & BERTScore \\
+\hline
+NRC-CNRC & \textbf{59.9} & \textbf{60.0} & - & \textbf{31.0} & 34.9 & - \\
+LMU & 56.5 & 56.2 & .938 & 30.1 & 33.8 & .874 \\
+NoahNMT & 58.3 & 58.5 & - & - & - & - \\
+CL\_RUG & 52.1 & 51.6 & - & 24.9  & 32.1 & - \\ 
+IICT-Yverdon & 54.6 & 53.2 & - & 9.62 & - & - \\
+\hdashline
+% Ours (systems 5, 6, 7, 8) & 57.4 & 57.0 & .976 & 29.4 & \textbf{38.1} & .958 \\
+Ours & 57.4 & 57.0 & .976 & 29.4 & \textbf{38.1} & .958 \\
+\hline
+\end{tabular}
+\caption[Scores of ours and the best-performing system of each team]{\textsc{Bleu} and BERTScore on the `devel\_test' set of the best-performing system of each team, with our proposals at the bottom.  The highest score per direction is in bold.  The systems are referenced in Section~\ref{subsec:nrc-lmu} above, and `-' indicates that the score is not available.}
+\label{tab:final-results}
+\end{table*}
+% ----------------------------------------------------------
+
+For DE$\rightarrow$DSB, the second round of back-translation produced a large improvement of 3.3 \textsc{Bleu} points over the first round, but the third round resulted in a minimal improvement of 0.1.  The large improvement of system DE$\rightarrow$DSB\textsubscript{unsupervised($b$)} may be explained by the fact that the synthetic data used to train it is the first DE set translated by a true DSB system (DSB$\rightarrow$DE\textsubscript{unsupervised($a$)}).  For DSB$\rightarrow$DE we also observe improvements from several rounds of back-translation, with the second one improving \textsc{Bleu} by 1.6 points and the third round improving only minimally by 0.3 points. We hypothesize that this difference is due to the lower amount of DSB monolingual data versus DE, and the back-translation of the DSB data being generated by a model that had not been trained on DSB.  For both directions (DE$\rightarrow$DSB and DSB$\rightarrow$DE) the difference between systems $a$ and $b$ was significant, but not between $b$ and $c$. As a result, we excluded extra rounds of back-translation for low-resource HSB-DE from our simplified pipeline, and only performed two rounds for unsupervised DSB-DE.
+
+% = = = = = = = = = = = = = = = = = = = = = = = = = = =
+\section{Discussion and Conclusion}
+\label{sec:discussion}
+
+We show in Table~\ref{tab:final-results} the final results of our pipeline, compared to the highest scores for each direction obtained in the WMT 2021 shared task \citep{libovicky-fraser-2021-findings}. Scores from CFILT \citep{khatri-etal-2021-language-model} are not shown because we do not have access to their `devel\_test' scores. HSB-DE scores from CL\_RUG are intermediate scores for their unsupervised DSB-DE systems.
+
+ % ARA: remove references to position as per R#1
+On both low-resource directions (HSB$\leftrightarrow$DE) our simpler pipeline obtains comparable results to the three highest-scoring teams (NRC-CNRC, LMU and NoahNMT systems).
+Our scores on one unsupervised direction (DSB$\rightarrow$DE) surpass those of the three participants, while on the other (DE$\rightarrow$DSB) our scores are  comparable to those of the two highest-scoring teams (NRC-CNRC and LMU).  To explain the latter result, we hypothesize that our simplified pipeline is more sensitive to weight initialization, and therefore is less robust across all directions than a more complex pipeline.
+
+Compared to the NRC-CNRC submission, our pipeline uses
+% ARA: added below as per R#2
+the same data selection and filtering,
+a single vocabulary for the tokenizer, trains from a single random initialization for each of the translation direction, does not train multitask or multilingual models, uses a much simpler filtering for back-translated sentence pairs, and sets a single set of values for hyper-parameters such as learning rate and label smoothing.
+
+Compared to LMU, our pipeline uses a smaller amount of authentic parallel data for the parent CS$\leftrightarrow$DE models, does not use monolingual data back-translated for these parent models, and uses an architecture with fewer parameters (Transformer-Base instead of Big).  Moreover, we use only one round of back-translation instead of four for the child HSB$\leftrightarrow$DE systems and two instead of eight for the grandchild DSB$\leftrightarrow$DE systems submitted by LMU.
+
+NoahNMT also produced high scores on the supervised tasks, although with the use of a pre-trained BERT model \citep{devlin-etal-2019-bert}, vast amounts of monolingual data (100M lines), and dual parent transfer. CL\_RUG scored well in the unsupervised tasks, but made use of sequence masking, denoising auto-encoding, cross-lingual back-translation, and vocabulary alignment between HSB and DSB with VecMap \citep{artetxe-etal-2018-robust}. IICT-Yverdon applied a scheduled multitask training to both the supervised and unsupervised directions, which appeared to be particularly ineffective for the unsupervised task.
+
+% ARA: as per R#2, further speculate as to why the simple pipeline reaches such good results.
+We now provide some tentative explanations on why our simplified pipeline produces scores that are comparable with those from more complex ones.  Firstly, a much better trained parent model does not necessarily result in noticeable better child models.  Whatever the cause of the improvement of the parent models (additional parent training data, parent back-translation, or additional parent pairs), when several stages in the training pipeline can be found afterwards (such as training on authentic data, then children back-translation, then grandchildren back-translation, etc.), the initial benefit may be lost later in the pipeline. This is particularly exacerbated when child systems are later trained with data of dubious quality, such as back-translations.  \citet{artetxe2020all}, for instance, showed that when performing iterative back-translation, the quality of the initial system has minimal effect on the final performance, as systems tend to converge to scores dictated by the monolingual data.
+
+This first explanation feeds into a second explanation: large amounts of parent parallel or monolingual data make it reasonable for practitioners to choose larger architectures, which must then be carried over to the lower-resource children, since pruning rarely happens mid-pipeline. Although there is evidence that fitting large models to very small amounts of data is not necessarily detrimental \citep{belkin2019reconciling} and can even be beneficial \citep{li2020train}, it is unclear if this still holds with a more complex training pipeline.  In any case, a smaller architecture in a low-resource setting, while still over-parameterized, can perform as well as a larger one.
+
+% As a third explanation, and on a more practical note, since it is necessary to carry out the full pipeline to obtain the final results, some practitioners may choose to introduce elements into the pipeline without empirically measuring the extent to which they improve the scores, since that sometimes may require re-training the entire pipeline.
+
+Finally, modern Transformer-based systems are robust, and there seems to be a large area of ``acceptable results" which is relatively easy to access, as we have empirically shown with our comparison to five different submissions to the WMT shared task.
+% ARA: as per R#2, talk here about generalization to other pairs
+However, our pipeline is only trained on a group of similar languages (Czech, Upper Sorbian, and Lower Sorbian) to and from German, which may not generalize in the same manner to other languages or domains.
+
+To sum up, although the competition to achieve first place in shared tasks such as the one discussed here leads participants towards increasingly complex pipelines, we have shown that competitive or even better results can be achieved with a much simpler training pipeline.
+% linking with next chapter
+Nonetheless, the lack of available parallel data for low-resource NMT calls for research on a useful usage of monolingual data even on a complex pipeline. In the following chapter, we study whether a more complex use of monolingual data, in the form of fixed-scheduled multitasking with auxiliary tasks, can improve the scores on a low-resource pipeline.
+
+
+% = = = = = = = = = = = = = = = = = = = = = = = = = = =
+\section{Perspectives}
+\label{sec:simplified-pipeline-future-work}
+
+The conclusions from the main experiments in this study should be strengthened by replicating them with more datasets. It would be interesting to replicate our final results across several runs, particularly the unsupervised ones, to observe the variation that can be expected with different initial weights. Although it would be computationally expensive, a natural progression of this study would be to perform various ablation studies where we explicitly compare our pipeline to various specific techniques, in order to better control the effects of each low-resource translation techniques, instead of only comparing a simplified pipeline to other studies.

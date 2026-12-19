@@ -1,0 +1,24 @@
+name: loss
+channels:
+  - defaults
+dependencies:
+  - python=3.9.12
+  - pytorch::pytorch==1.12.1
+  - cudatoolkit=10.2
+  - nltk
+  - pip
+  - nodejs
+  - numpy
+  - pandas
+  - sacremoses
+  - ipywidgets
+  - matplotlib
+  - spacy
+  - torchdata
+  - pip:
+    - jupyter-resource-usage
+    - sacrebleu
+    - pyonmttok
+    - sentencepiece
+    - bert-score
+    - torchtext==0.10.0

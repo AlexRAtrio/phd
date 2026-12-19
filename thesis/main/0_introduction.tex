@@ -1,0 +1,234 @@
+\cleardoublepage
+\chapter{Introduction}
+\label{chapter:intro}
+
+In this thesis we propose several solutions based on regularization to address the generalization problems that arise from training in low-resource settings in two areas of Natural Language Processing (NLP): Neural Machine Translation (NMT) and Text Generation with Language Models (LMs). These solutions are: adaptation of \hp, training into flatter regions of the weight space, usage of multitask and multilingual training, and training on synthetic data.
+
+In this chapter we will introduce some general (Subsection~\ref{subsec:intro-context-general}) and specific (Subsection~\ref{subsec:intro-context-landscape}) concepts in order to present the main research questions of the thesis (Subsection~\ref{sec:intro-questions}), and finally we will specifically present our contributions and the general outline of this thesis (Subsection~\ref{sec:intro-outline}).
+
+% = = = = = = = = = = = = = = = = = = = = = = = = = = =
+
+\section{Context of the Thesis}
+\label{sec:intro-context}
+
+In recent years, the quality of neural machine translation has sharply grown, even leading to some reports of human parity \citep{hassan2018achieving}, although these have been challenged \citep{D18-1512,toral-2020-reassessing,laubli2020set}.
+Translation systems are turning more and more useful, becoming an everyday tool for some, particularly after the re-development of Google Translate into a neural system in late 2016 and other neural competitors such as DeepL in 2017. Similarly, and even more recently, text generation has gone through a comparable process in its numerous applications, with some of the more prominent ones being question and answering. Few things could make this clearer than the immediate popularity of ChatGPT by OpenAI after its introduction in late 2022. However, this increase in quality is very closely tied to an increase in training data (and therefore in computational cost and training time). When training NMT and LM systems without enough training data, problems arise when testing on new, unseen data.
+
+The difference between a model's scores on a train set and on a test set is called the \textit{generalization} gap.  A model's generalization ability represents how well its training allows it to perform on unseen data. In this sense, test error can also be called generalization error. Successfully training a neural network means lowering its generalization error as much as possible, given the available training data. 
+
+Current NMT systems usually consist of a Transformer-based network trained on parallel texts, i.e. datasets of sentence-aligned (parallel data), one of them being the human translation of the other.  The model is given one of the datasets as input, and is trained to generate the other as output (the source and target, respectively). The amount of parallel data that is available determines whether we are in a low-resource scenario.
+
+
+% - - - - - - - - - - - - - - - - - - - - - - - - - - -
+\subsection{Generalization Gap and Regularization}
+\label{subsec:intro-context-general}
+
+Sometimes we constrain our model during training in order to limit its ability to identify patterns in the training data, expecting that the more generalizable patterns will be learned, and the more local ones will not. This means that when we apply these constraints, we expect the model to perform better on test sets, although it may perform worse (or simply not improve) on the training set.  Such constraints are called \textit{regularization techniques}.
+
+\textit{Regularization} is one of the most common ways to lower generalization error.  This is achieved by a range of techniques that attempt to lower generalization error without necessarily reducing training error. Early stopping or dropout, for instance, are unlikely to lower training error but they may lower test error. On the contrary, increasing the training data or the amount of epochs during which the model is trained should reduce training error along with test error -- as such, neither is a regularization technique.
+
+Now that we have introduced the notion of regularization, let us also introduce three related concepts to better illustrate it: \textit{overfitting}, \textit{capacity}, and \textit{bias versus variance trade-off}.  Indeed, any regularization technique can be understood as constraining the model in order to reduce overfitting and lower effective capacity, which we define as follows. \textit{Overfitting} occurs when a model decreases or stabilizes its training error, but increases its test or validation error. Usually it is characterized by an \textit{over-training} curve during the training schedule, where the error on some validation set lowers in an initial phase, but after a certain point it begins to increase again, due to the model over-focusing on patterns from the training data, while training error remains stable or continues to decrease.  A generic representation of overfitting is shown in Figure~\ref{fig:intro-overfitting}. In NMT this can become apparent by the model repeating a small amount of phrases over and over in its output, for example. We say that the model is overfitting after the lowest point of the test error curve. Intuitively, we can think of this as the point where the model starts recognizing too many patterns in the training data that are not universal or cannot be generalized to other datasets.
+
+\begin{figure}[ht]
+    \centering
+    \includegraphics[width=0.75\textwidth]{images/intro/geron_fig4.20.png}
+    \caption[Graphical representation of overfitting.]{Graphical representation of overfitting due to over-training \citep[Figure 4.20]{geron2017hands-on}. In this image, RMSE is simply an example of an error metric.}
+    \label{fig:intro-overfitting}
+\end{figure}
+
+We can think of this excessive recognition of patterns in the training data as a problem in the \textit{capacity} of the model. \textit{Representational capacity} (or model complexity) refers to the family of functions that the learning algorithm can choose from to maximize a training objective.  \textit{Effective capacity} is the capacity the model has once a function has been chosen.\footnote{Representational capacity is determined by various factors, including the amount of layers of the neural network, linear vs.\ nonlinear activations, total amount of trainable parameters (weights), etc., whereas effective capacity is determined by various factors of the training regime, such as early stopping or dropout. If the chosen training function once the model has been trained is suboptimal, the model's effective capacity will be lower than its maximal representational capacity.} More complex models (i.e.\ models with a larger capacity) will be more likely to overfit, and therefore will require more regularization. In other words, the larger the representational capacity of a model, the more constraints we need to place in order to lower its effective capacity --- but without lowering it so much that the model underfits. \textit{Encoding} or latent space is part of a model's capacity, regarding specifically the richness with which each input token can be represented. Embedding size and sequence context (input layer size) are its two main parameters.
+
+\begin{figure}[ht]
+    \centering
+    \includegraphics[width=0.95\textwidth]{images/intro/capacity_plot.drawio.png}
+    \caption[Effects of capacity on over- and under-fitting.]{Effects of capacity on overfitting and generalization, and bias-variance error. Inspired by \citet[Figure 5.3, 5.6]{Goodfellow-et-al-2016}.}
+    \label{fig:intro-generalization-capacity}
+\end{figure}
+
+We have introduced two of the three fundamental concepts -- overfitting and capacity -- to better understand the notion of regularization. The following observation will lead us to introduce the third one: the more capacity a model has, the more variance error and the less bias error it will have, as represented in Figure~\ref{fig:intro-generalization-capacity}. Generalization error is the sum of the \textit{bias} and the \textit{variance} errors (plus irreducible error, due to the natural variability of the data).
+
+A high-variance model is excessively sensitive to variations in the data, which will make it more likely to overfit.\footnote{In its extreme form, a \textit{high-variance low-bias} model represents a data sample as an atomic element: it is unable to establish any patterns between two data samples if there is just one difference among the two.} If we were to feed an infinitely large training set to our model (with infinite capacity), the only generalization error possible would be bias error: % page 106 of https://cs229.stanford.edu/notes2022fall/main_notes.pdf
+a high-bias model learns wrong patterns on the data, which makes it more likely to underfit.\footnote{In its extreme form, a \textit{high-bias low-variance} model outputs the same prediction regardless of what input data it is given.} Although high bias and variance or low bias and variance models are possible, in practice successfully training a model is a trade-off between bias and variance. Regularization consists in lowering the variance error without increasing bias error too much.
+
+We could be tempted to position all generalization errors on the underfitting-overfitting error spectrum: either a model does not generalize well to other datasets because it has not recognized all useful patterns in its training, or because it has over-focused on some of them that are not easily generalizable. Suggestions that generalization can be divided between over- and underfitting have appeared in the machine learning literature for a long time \citep{guyon1991structural,wang1993optimal,hochreiter1994simplifying}.
+
+Other likely causes of generalization errors, such as insufficient training data, or domain mis-match between train and test sets, could also \textit{a priori} be placed on the same spectrum. Indeed, Figure~\ref{fig:intro-overfitting} shows a typical overfitting situation as a common cause of generalization error. The solution is to stop training the model (before getting to 500 epochs), around the point marked as "best model", which would lower test error while slightly increasing train error. This fits our previous definition of regularization, and can be achieved in this case by early stopping. 
+
+% - - - - - - - - - - - - - - - - - - - - - - - - - - -
+\subsection{Flat Minima Theory}
+\label{subsec:intro-context-landscape}
+
+The loss of a model is a real-valued function of the model's parameters (the weights of the network) that serves as the model's training objective. In other words, it is a performance measure that the model iteratively tries to minimize. Throughout the thesis, the negative log-likelihood is computed: the cross-entropy between the training data (typically in a minibatch, a small subset of the training data) and the predictions of a model on that same data. Formally, a loss function $J$ of a model with weights $\theta$ is defined as
+$$J(\theta) = -\mathbb{E}_{x,y\sim\hat{p}_{\text{data}}} \text{log}p_{\text{model}}(y|x),$$
+where $p_{\text{model}}$ are the predictions of the model, and $x,y$ is the input data and correct labels, respectively \citep[Eq. 6.12]{Goodfellow-et-al-2016}.
+
+The aspect of the loss, which we call the \textit{loss landscape}, depends on the data that is used to compute the loss for a given value of the weights. Two different datasets, such as for instance train vs.\ test data, will lead to two different landscapes. Nonetheless, the more similar the two datasets are, the more we expect the two landscapes to be similar. In a nutshell, the \textit{flat minima theory} states that a model whose weights are in a region where the loss landscape is rather flat will have a higher chance of generalizing well compared to a model whose weights are around a sharper point of the loss landscape \citep{hochreiter1994simplifying,keskar2016}. The higher chance of generalizing well is due to the fact that on a new dataset, the loss landscape is different from the training set, but if the region of the parameters is flat, then the loss on the new dataset will be close to the training loss, hence presumably still quite low.
+
+How can we guide a model's weights during training towards flatter minima of the loss landscape? Certain \hp\ can help to increase the amount of regularization that a model has during training: some examples are the batch size, the learning rate, or the dropout. A more regularized model will have a less precise optimizer over the train set, and therefore will be more likely to set its weights in flatter regions rather than in sharper ones, according to the flat minima theory.  We illustrate this in Figure~\ref{fig:intro-flat-loss-optimization}, and we further analyze the literature on this theory in Section~\ref{sec:sota-loss-landscape}.
+
+\begin{figure}[ht]
+    \centering
+    \includegraphics[width=0.95\textwidth]{images/intro/fm_optim.png}
+    \caption[Importance of the loss landscape in generalization]{Illustration of the effect on generalization of the loss landscape (the values of the loss in the space of the model's weights).  Weights from a flat minimum generalize well in the sense that the test loss will likely be similar to the train loss.}
+    \label{fig:intro-flat-loss-optimization}
+\end{figure}
+
+
+\begin{figure}[ht]
+  \centering
+  \begin{minipage}[b]{0.49\textwidth}
+    \includegraphics[width=1\textwidth]{images/intro/keskar_fig2.png}
+  \end{minipage}
+  \hfill
+  \begin{minipage}[b]{0.49\textwidth}
+    \includegraphics[width=1.0\textwidth]{images/intro/eamt_bl_optim_de_en_120k.png}
+  \end{minipage}
+  \bigskip
+  \begin{minipage}[b]{0.49\textwidth}
+    \includegraphics[width=1\textwidth]{images/intro/eamt_bl_optim_sk_en_60k.png}
+  \end{minipage}
+  \hfill
+  \begin{minipage}[b]{0.49\textwidth}
+    \includegraphics[width=1.0\textwidth]{images/intro/eamt_bl_optim_hsb_de_20k.png}
+  \end{minipage}
+  
+  \caption[Effects of regularization on generalization.]{Effects of increased regularization factors on the generalization of a model, as found by experiments in computer vision \citep[Figure 2]{keskar2016} (upper left) and 
+  low-resource NMT (from our experiments in Chapter~\ref{chapter:eamt-icon}).
+  Models with more regularization are in blue.}
+  \label{fig:intro-generalization-eamt-keskar}
+\end{figure}
+
+As introduced in Subsection~\ref{subsec:intro-context-general}, overfitting is usually characterized by some form of over-training curve where the generalization gap is deemed ``too large'' \citep[page 110]{Goodfellow-et-al-2016}. It is less clear whether the generalization error resulting from optimizing weights into suboptimal regions of the loss landscape (i.e.\ sharper ones, as explained above) is still due to overfitting. Some authors have claimed that regularization, or the use of less accurate gradients, leads the weights towards flatter regions of the weight space during optimization, and therefore explicitly minimize overfitting \citep{hochreiter1994simplifying}.  Other authors, however, have explicitly rejected the idea that the improved generalization is due to less overfitting \citep{keskar2016}.
+
+In Figure~\ref{fig:intro-generalization-eamt-keskar}, we illustrate with examples of real systems the problem of explaining the role of regularization, in relation to flat minima and the generalization gap (or, more broadly, training and testing error). In the upper left part of Figure~\ref{fig:intro-generalization-eamt-keskar} we show an graph from \citet[Figure 2]{keskar2016}: it shows a modification of Alexnet (a convolutional neural network) trained on a computer vision task (CIFAR-10) either with small batches (SB) or with large ones (LB), (i.e.\ with more or less regularization, respectively). The other three graphs are our own Transformer-based models for low-resource NMT tasks, trained with baseline \hp\ or with a combination of more regularized ones: dropout, gradient norm, warmup steps, and learning rate.\footnote{The models are presented in detail in Chapter~\ref{chapter:eamt-icon}, Section~\ref{sec:eamt-icon-additional-corpora}. Upper right: DE-EN with 120k training lines, lower left: SK-EN with 60k lines, lower right: HSB-DE with 20k lines.}
+
+While Figure~\ref{fig:intro-overfitting} showed a typical example of overfitting, which can be solved by reducing the amount of over-training (e.g.\ performing early stopping), consider, however, the upper left graph in Figure~\ref{fig:intro-generalization-eamt-keskar}, which appears to show a different cause for generalization error. Obtaining the lowest test error in this setting requires increasing regularization (SB), which improves test and train accuracy. Additionally, if we look at the final accuracy results between SB and LB, there is no significant reduction in the generalization gap either. This seems to show that the generalization error from the less regularized model (LB) is not due to overfitting -- a point that the authors themselves explicitly make \citep{keskar2016}.
+
+The remaining three graphs in Figure~\ref{fig:intro-generalization-eamt-keskar} are all generated from our experiments with neural machine translation presented in Chapter~\ref{chapter:eamt-icon}, in similar settings: their training sets are all low-resource translation sets, ranging from 20k lines to 120k, and each of them trained in a different language pair. The changes in \hp\ between Baseline and Regularized models are identical. In all cases the Regularized model's test accuracy increases. However, we can see different behaviors regarding their train and the test set accuracies: in the upper right graph, the training accuracy of Regularized underperforms when compared with the training accuracy of Baseline, and the generalization gap of Regularized is very small, i.e.\ the accuracy in the train and test set are very similar. In the lower left graph, the training accuracies of Baseline and Regularized are much more similar, but the reduction in generalization gap that Regularized offers is a lot smaller. In the lower right graph, the training accuracies of Baseline and Regularized are identical, but we still observe an improvement in generalization from Regularized.
+
+In all of the fourteen models trained in Section~\ref{sec:eamt-icon-additional-corpora}, we did not observe in any case the \textit{training} accuracy of the more regularized model ever surpassing the training accuracy of the baseline model. The improvements provided by the Regularized models is not due to a reduction of overfitting with respect to the Baseline ones, since no over-training curve can be observed, and both training and testing accuracy continue improving throughout its training. Instead, as we argue in Chapter~\ref{chapter:eamt-icon} this is due to this more aggressive regularization implicitly guiding the weights towards flatter regions of the loss landscape.
+
+As a conclusion, we can see that the impact of regularization on low-resource NMT is not fully understood, as discussed in Section~\ref{sec:sota-regularization-effects}, but explaining it only as a reduction in overfitting does not seem sufficient. At the same time, differences between training and testing performance (such as the generalization gap) also seem unstable and hard to predict, as shown in the disparity across our three models in Figure~\ref{fig:intro-generalization-eamt-keskar}. Results from computer vision explaining it in terms of flat-optimization cannot be accepted in a straightforward way for NMT, due to the big variability on results between datasets.
+
+% = = = = = = = = = = = = = = = = = = = = = = = = = = =
+\section{Research Questions}
+\label{sec:intro-questions}
+
+Both machine translation and text generation experience the problem of data shortage: in order to function properly and achieve high, usable levels of quality, lots of data are needed to train these neural networks. In a best-case scenario, if data is available, proper training requires long training times, which can be unaffordable. In a worst-case scenario, data shortage blocks the development of systems for most practitioners, particularly for some languages or domains. \textit{Low-resource settings} are those where the amount of data available to train the systems is small. Hence, training with such data requires careful tuning of the training process, sometimes also with particularly tailored techniques, like back-translation, in order to achieve satisfactory results. In a low-resource setting, maximizing a model's generalization abilities is harder to do, because the model does not have as good a frame of reference to judge whether a pattern in the training data is an artifact of the small dataset, that would not be prominent anymore if it were trained on more data, or whether it is a pattern in a language, or between two languages, that should hold in other datasets as well (in other words, that is generalizable).
+
+The main goal of our thesis is to build neural models by training them to identify patterns in the training data which are generalizable to other pieces of data. We do not want our model to learn all patterns occurring on the training set, since then it will perform poorly on test sets where these patterns are not found. How, then, can we increase the robustness of encoder-decoder models when trained in low-resource settings for machine translation and text generation? We break down this goal into three main research questions, which we answer respectively in each part of the thesis. 
+
+% - - - - - - - - - - - - - - - - - - - - - - - - - - -
+\begin{enumerate}
+
+    \item \textbf{What role does regularization through \hp\ play in low-resource NMT?} Since some \hp\ such as batch size or learning rate can act as regularization factors, their impact, both individually and when combined, must be understood in low-resource settings. In particular, their effect on flat vs.\ sharp optimization also affects the generalization abilities of low-resource NMT models. This has been studied with some detail in computer vision, but much less in NLP, and minimally in low-resource NMT.
+
+    % \item \textbf{How to make use of auxiliary data for low-resource NMT?} Data in the form of monolingual data, synthetic data, or additional languages can help the training of low-resource NMT systems. Approaches that focus on the exploitation of such data within one model (that is, putting aside transfer learning approaches) include multitasking, multilingual training, and back-translation. Although well-performing low-resource systems often make use of these techniques, the individual impact of each task or dataset is still not well understood. This calls for a study of the optimal use of auxiliary data, particularly when it features different levels of complexity, or when many different datasets are available, such as in multilingual NMT.   
+
+    \item \textbf{How to make use of auxiliary data for low-resource NMT?} Data in the form of monolingual data, synthetic data, or additional languages can help the training of low-resource NMT systems.
+    We put aside approaches that use several models (transfer learning) due to considerations of efficiency and simplicity.
+    Approaches that focus on the exploitation of such data within one model include multitasking, multilingual training, and back-translation. Although well-performing low-resource systems often make use of these techniques, the individual impact of each task or dataset is still not well understood. This calls for a study of the optimal use of auxiliary data, particularly when it features different levels of complexity, or when many different datasets are available, such as in multilingual NMT.   
+
+    \item \textbf{How to improve form and textual diversity for text generation with LMs in low-resource settings?} When training in a low-resource setting, it is not only sequence-to-sequence models on tasks like MT that encounter the problems presented above: LMs face the same problems. In particular, when used for text generation, autoregressive LMs trained or fine-tuned with small amounts of data easily overfit to their training data, and they require of some form of control over their generation in order to be able to properly output a variety of forms and domains.
+    
+\end{enumerate}
+
+
+% = = = = = = = = = = = = = = = = = = = = = = = = = = =
+\section{Contributions and Outline of the Thesis}
+\label{sec:intro-outline}
+
+When we train an MT system in a low-resource setting, we run intro problems that call for special solutions that we do not have as much need when we have plenty of available training data. Intuitively, these problems mainly arise from the fact that our model does not have enough data to differentiate between patterns specific to the training sample and those that will allow it to generalize to unseen data.
+
+In this thesis, we propose three regularization solutions to answer the research questions regarding the difficulties of low-resource training: \textbf{i)} in Part~\ref{part:loss_landscape}, we show how to use regularization factors to indirectly guide an NMT model to settle on flatter regions of its parameter space, 
+% ARA: new
+and propose a method to estimate the neighborhood of the loss landscape of a model;
+\textbf{ii)} in Part~\ref{part:multitasking}, we study the usage of multitasking with denoising tasks or additional languages for NMT; \textbf{iii)} and in Part~\ref{part:digital_lyric}, we demonstrate that we can use synthetic data for LMs for poetry generation, a very specific text generation task.
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=0.75\textwidth]{images/intro/outline_thesis.drawio.png}
+  \caption[Diagram of the thesis]{Diagram of the thesis. We propose a solution in each of the three parts of the thesis to the problems that arise from training in a low-resource setting.}
+  \label{fig:intro-diagram}
+\end{figure}
+
+% - - - - - - - - - - - - - - - - - - - - - - - - - - -
+In Chapter~\ref{chapter:eamt-icon} (Part~\ref{part:loss_landscape}) we explore the roles and interactions of the hyper-parameters governing regularization, and propose a range of values applicable to low-resource neural machine translation.  We demonstrate that default or recommended values for high-resource settings are not optimal for low-resource ones, and that more aggressive regularization is needed when resources are scarce, in proportion to their scarcity.  We explain our observations by the generalization abilities of sharp vs.\ flat basins in the loss landscape of a neural network.  Results for four regularization factors corroborate our claim: batch size, learning rate, dropout rate, and gradient clipping.  Moreover, we show that optimal results are obtained when using several of these factors, and that our findings generalize across datasets of different sizes and languages.
+
+% ARA: new
+In Chapter~\ref{chapter:landscape} (Part~\ref{part:loss_landscape}) we propose a method to estimate the flatness of the neighborhood of a point (a model checkpoint) in the parameter space. We randomly perturb the model's weights and define some local region around the point by measuring the euclidean distance between the perturbed weights and the model checkpoint. Then we define several models with linear interpolation between the original point and the various perturbation to simulate a much less expensive mapping of the loss landscape around the central point. We propose various metrics to measure the flatness of this neighborhood. We also propose a method to directly train a system into flatter regions. This method uses our estimations of the neighborhood of the loss landscape of a point, and consists of comparing various candidate sets of weights before updating the model, and choosing one based on its neighborhood's flatness. 
+
+% - - - - - - - - - - - - - - - - - - - - - - - - - - -
+In Chapter~\ref{chapter:simplified-pipeline} (Part~\ref{part:multitasking}) we propose a simplified pipeline for low-resource and unsupervised MT, which we compare to the best submissions to the WMT 2021 Shared Task on Unsupervised MT and Very Low Resource Supervised MT. Training neural MT systems for low-resource language pairs or in unsupervised settings (i.e.\ with no parallel data) often involves a large number of auxiliary systems. These may include parent systems trained on higher-resource pairs and used for initializing the parameters of child systems, multilingual systems for neighboring languages, and several stages of systems trained on pseudo-parallel data obtained through back-translation. Our pipeline only needs two parents, two children, one round of back-translation for low-resource directions and two for unsupervised ones and obtains better or similar scores when compared to more complex alternatives.
+
+In Chapter~\ref{chapter:wmt21} (Part~\ref{part:multitasking}) we present the systems submitted by our team from the Institute of ICT (HEIG-VD / HES-SO) to the Unsupervised MT and Very Low Resource Supervised MT task.  We first study the improvements brought to a baseline system by techniques such as back-translation and initialization from a parent model. We find that both techniques are beneficial and suffice to reach performance that compares with more sophisticated systems from the 2020 task.  We then present the application of this system to the 2021 task for low-resource supervised Upper Sorbian (HSB) to German translation, in both directions. Finally, we present a contrastive system for HSB-DE in both directions, and for unsupervised German to Lower Sorbian (DSB) translation, which uses multi-task training with various training schedules to improve over the baseline.
+
+% old version
+% The work in Part~\ref{part:multitasking} shows that the introduction of additional cheaper or more readily available data (either in other languages, monolingual, or by changing the existing parallel data) can introduce useful diversity in the training of the model, which can be further improved by dynamically optimizing these different datasets. As our systems submitted by our team to the Unsupervised MT and Very Low Resource Supervised MT task (2021), we first study the improvements brought to a baseline system by techniques such as back-translation and initialization from a parent model. We find that both techniques are beneficial and suffice to reach performance that compares with more sophisticated systems from the 2020 task.  
+% We then present the application of this system to the 2021 task for low-resource supervised Upper Sorbian (HSB) to German translation, in both directions. Finally, we present a contrastive system for HSB-DE in both directions, and for unsupervised German to Lower Sorbian (DSB) translation, which uses multi-task training with various training schedules to improve over the baseline. 
+
+% new
+In Chapter~\ref{chapter:dyn-scheduling} (Part~\ref{part:multitasking}) we design and present a self-paced multilingual translation system. In particular, we design a many-to-one system that balances the training on tasks (which are translations into English) based on the smoothed per-task variation of training weights, measured with Kullback-Leibler divergence. Our objective is to not over-train on tasks in which the model is already competent, and allocate more training time to tasks in which it is not.
+We observe that training on simple, uniformly balanced, multilingual updates performs better than more sophisticated monolingual updates. We also note that the model's weight variation in the training set, as measured by Kullback-Leibler divergence, is not a good competence measure, at least when dealing with small datasets. This is because with smaller datasets, confirming that a model has been well-trained on the training set does not entail a good generalization ability. 
+
+In Chapter~\ref{chapter:many-to-many} (Part~\ref{part:multitasking}) we present additional results, which complement those in Chapter~\ref{chapter:dyn-scheduling} (Part~\ref{part:multitasking}), on the impact of increased regularization and many-to-many training for low-resource translation. We observe that very low-resource translation benefits greatly from a combination of the two, when translating to up to three languages. Moreover, better-resourced translation tasks (but still low-resource ones) benefit less from added target languages. With this combination, we observe improvements of around 8 \textsc{Bleu} points for a lower-resourced pair and 5 for a more resourced one, when compared to a less regularized unidirectional baseline.
+% we perform many-to-many multilingual experiments. We show that the addition of other languages on the decoding side is beneficial for low-resource datasets. Additionally, we show that well-optimized unidirectional systems that have been trained with increased regularization can be further supplemented with additional parallel translation tasks as auxiliary tasks, consistently improving performance. 
+
+
+% - - - - - - - - - - - - - - - - - - - - - - - - - - -
+In Chapter~\ref{chapter:digital-lyric} (Part~\ref{part:digital_lyric}) we describe a system for interactive poem generation, which combines neural language models (LMs) for poem generation with explicit constraints that can be set by users on form, topic, emotion, and rhyming scheme.  LMs cannot learn such constraints from the data, which is scarce with respect to their needs even for a well-resourced language such as French.  We propose a method to generate verses and stanzas by combining LMs with rule-based algorithms, and compare several approaches for adjusting the words of a poem to a desired combination of topics or emotions.  An approach to automatic rhyme setting using a phonetic dictionary is proposed as well.  Our system has been demonstrated at public events, and log analysis shows that users found it engaging.
+
+In Chapter~\ref{chapter:dl-endtoend} (Part~\ref{part:digital_lyric}) we propose a novel solution for learning to rhyme, which is required for poem generation with language models, based on synthetic data generated with a rule-based rhyming algorithm.  The algorithm and an evaluation metric use a phonetic dictionary and the definitions of perfect and assonant rhymes.  We fine-tune a GPT-2 English model with 124M parameters on 142~MB of natural poems and find that this model generates consecutive rhymes infrequently (11\%).  We then fine-tune the model on 6~MB of synthetic quatrains with consecutive rhymes and obtain nearly 60\% of rhyming lines in samples generated by the model.  Alternating rhymes (ABAB) are more difficult to model because of longer-range dependencies, but they are still learnable from synthetic data, reaching 45\% of rhyming lines in generated samples.
+
+% = = = = = = = = = = = = = = = = = = = = = = = = = = =
+
+\section{Chapters of the Thesis as Publications}
+\label{section:intro-publications}
+
+Work on this thesis has resulted in published articles in peer-reviewed conferences. We now present each of the chapters that correspond to a published piece, plus my specific contribution in case of collaborative work.
+
+\textbf{Chapter~\ref{chapter:eamt-icon} ``Regularization Factors and Flat Minima"}:
+\begin{itemize}
+    \item \textbf{Àlex R. Atrio} and Andrei Popescu-Belis. 2021. Small Batch Sizes Improve Training of Low-Resource Neural MT. In \textit{Proceedings of the 18th International Conference on Natural Language Processing (ICON 2021)}, pages 18–24, National Institute of Technology Silchar, Silchar, India.
+    
+    \item \textbf{Àlex R. Atrio} and Andrei Popescu-Belis. 2022. On the Interaction of Regularization Factors in Low-resource Neural Machine Translation. In \textit{Proceedings of the 23rd Annual Conference of the European Association for Machine Translation (EAMT 2022)}, pages 111–120, Ghent, Belgium. 
+\end{itemize}
+
+\textbf{Chapter~\ref{chapter:simplified-pipeline} ``A Simplified Training Pipeline for Low-Resource and Unsupervised MT". I was responsible for the design of the entire system, with help from the second author for the implementation:}
+\begin{itemize}
+    \item \textbf{Àlex R. Atrio}, Alexis Allemann, Ljiljana Dolamic and Andrei Popescu-Belis. 2023. A Simplified Training Pipeline for Low-Resource and Unsupervised Machine Translation. In \textit{Proceedings of the Sixth Workshop on Technologies for Machine Translation of Low-Resource Languages (LoResMT 2023)}, Dubrovnik, Croatia.
+\end{itemize}
+
+\textbf{Chapter~\ref{chapter:wmt21} ``Fixed-Scheduled Multitasking". I was responsible for the design of the baseline system and the design and implementation of the contrastive system:}
+\begin{itemize}
+    \item \textbf{Àlex R. Atrio}, Gabriel Luthier, Axel Fahy, Giorgos Vernikos, Andrei Popescu-Belis, and Ljiljana Dolamic. 2021. The IICT-Yverdon System for the WMT 2021 Unsupervised MT and Very Low Resource Supervised MT Task. In \textit{Proceedings of the Sixth Conference on Machine Translation (WMT 2021)}, pages 973–981, Online.
+\end{itemize}
+
+\textbf{Chapter~\ref{chapter:dyn-scheduling} ``Can the Variation of Model Weights be used as a Criterion for Self-Paced Multilingual NMT?". I was responsible for the design of the self-paced algorithm, which was implemented by the second author:}
+\begin{itemize}
+    \item \textbf{Àlex R. Atrio}, Alexis Allemann, and Andrei Popescu-Belis. 2023. Can the Variation of Model Weights be used as a Criterion for Self-Paced Multilingual NMT? \textit{Submitted to ACL Rolling Review (4 pages)}.
+\end{itemize}
+
+\textbf{Chapter~\ref{chapter:digital-lyric} ``Constraining at Inference-Time for Targeted Generation". I designed and implemented the first generation stage (using a general LM) and the module applying the rhyming scheme at the last stage of the process:} 
+\begin{itemize}
+    \item Andrei Popescu-Belis, \textbf{Àlex R. Atrio}, Valentin Minder, Aris Xanthos, Gabriel Luthier, Simon Mattei, and Antonio Rodriguez. 2022. Constrained Language Models for Interactive Poem Generation. In \textit{Proceedings of the Thirteenth Language Resources and Evaluation Conference (LREC 2022)}, pages 3519–3529, Marseille, France.
+\end{itemize}
+
+\textbf{Chapter~\ref{chapter:dl-endtoend} ``Domain-Specific Data Augmentation". I contributed to the design of the experiment and the design and implementation of an automatic measure of rhyming, while the implementation of the learning experiment was done by three EPFL MSc students (3rd, 4th and 5th authors):}
+\begin{itemize}
+    \item Andrei Popescu-Belis, \textbf{Àlex R. Atrio}, Bastien Bernath, \'{E}tienne Boisson, Xavier Theimer-Liemard, Teo Ferrari and Giorgos Vernikos. 2023. GPoeT: a Language Model Trained for Rhyme Generation on Synthetic Data. In \textit{Proceedings of the 7th Joint SIGHUM Workshop on Computational Linguistics for Cultural Heritage, Social Sciences, Humanities and Literature (LaTeCH-CLfL 2023)}, Dubrovnik, Croatia.
+\end{itemize}
+
+
+During this thesis I have participated in the following projects:
+
+\begin{enumerate}
+    \item ``On-demand Knowledge for Document-level Machine Translation" (\textbf{DOMAT}), funded by the Swiss National Science Foundation, grant n.\ 175693 (2019-2023).
+
+    \item \textbf{FamilyMT}, funded by Armasuisse (2020-2021).
+     
+    \item \textbf{UNISUB}, funded by Armasuisse (2022-2023).
+
+    \item Agora project ``\textbf{Digital Lyric}", funded by the Swiss National Science Foundation, (grant n.\ 184330, Agora Optimus prize) (2019-2020).
+
+\end{enumerate}

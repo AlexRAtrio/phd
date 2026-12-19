@@ -1,0 +1,397 @@
+\cleardoublepage
+\chapter[Regularization Factors and Flat Minima]{Regularization Factors\\and Flat Minima\footnote{This work was published 
+ in \citet{atrio-popescu-belis-icon2021,atrio2022interaction}}}
+\label{chapter:eamt-icon}
+
+In this chapter, we explore the roles and interactions of the hyper-parameters governing regularization, and propose a range of values applicable to low-resource neural machine translation.  We show that default or recommended values for high-resource settings are not optimal for low-resource ones, and that more aggressive regularization is needed when resources are scarce, in proportion to their scarcity.  We explain our observations by the generalization abilities of sharp vs.\ flat basins in the loss landscape of a neural network.  Results for four regularization factors corroborate our claim: batch size, learning rate, dropout rate, and gradient clipping.  Moreover, we show that optimal results are obtained when using several of these factors, and that our findings generalize across datasets of different sizes and languages.
+
+% ====================================================
+% EAMT PAPER BEGINS HERE
+% ====================================================
+\section{Introduction}
+\label{sec:eamt-icon-intro}
+
+The training of neural machine translation (NMT) models is governed by many hyper-para\-me\-ters, which play a central role in the performances of the trained models, especially their generalization abilities.  While most of the NMT frameworks recommend default values for the hyper-parameters, when it comes to low-resource settings, fewer guidelines are available. 
+
+This chapter systematically explores the roles and interactions of a subset of hyper-parameters in low-resource NMT settings, namely those acting as \textit{regularization factors}. Regularizers do not fall under a single theoretical definition: \citet[page 224]{Goodfellow-et-al-2016} view them as a collection of methods ``intended to reduce generalization error but not training error.''
+We present here a unified perspective on several regularizers which act upon the estimation of the gradients during back-propagation. We focus on constraining effective representation, so we do not consider changes to the architecture of the network. Additionally, we condense the search on various parameters associated with dropout (such as activation dropout, attention dropout, etc.) into general dropout (i.e., each unit of a hidden layer is dropped with probability $p$). Due to experimental constraints, we consider the most common hyper-parameters used, although additional ones like label smoothing could also be considered.
+
+% Using the distinction made by \citet{keskar2016} between flat and sharp basins in the loss landscape, we argue that noisier estimates of the gradients can increase the likelihood of finding flatter minima, which have better generalization abilities.
+When computing the value of the loss of a model (which in this chapter is calculated with cross-entropy, as previously presented formally in Section~\ref{subsec:intro-context-landscape}) while varying its weights, the aspect of this function, both on train and test data, will have flatter and sharper regions. The flat minima hypothesis \citep{hochreiter1994simplifying,keskar2016} (introduced above in Section~\ref{sec:sota-loss-landscape} and illustrated in Figure~\ref{fig:intro-flat-loss-optimization}) states that models whose weights settle in flatter regions of this loss landscape will have better abilities for generalization to unseen data than those on sharper regions. Additionally, since a small variation of the weights on sharper regions results in a large change of the loss, the less precise an optimizer is, the less likely it will be to settle on sharper regions and more likely on flatter ones. We measure the generalization ability of our models computing BLEU and chrF (see Section~\ref{sec:eamt-icon-data-system}).
+% 
+Specifically, in this chapter, we defend three claims: 
+
+\begin{enumerate}
+    \item \emph{NMT models benefit from more aggressive regularization when the amount of training data is small.} We demonstrate this for four different regularizers: batch size, learning rate, dropout, and gradient clipping.  We compare the default regularization hyper-parameters of the OpenNMT-py framework for mid-to-high resources -- comparable to those of the original Transformer \citep{vaswani2017_attention} -- with the ones we optimized for a low-resource setting (Sections~\ref{sec:eamt-icon-batch-sizes}-\ref{sec:eamt-icon-gradient-clipping})
+
+    \item \emph{The combination of different regularization sources is preferable over their individual use.}  When used together, an amount of regularization from each of the four factors under study outperforms the use of any single one alone, and the best scores are robust with respect to the variation of each factor (Section~\ref{sec:eamt-icon-reg-mix}).
+
+    \item \emph{Regularization factors optimized on one low-resource dataset are beneficial for low-resource datasets in other languages, and benefit from more aggressive regularization as the amount of training data decreases.} We demonstrate this by comparing our default and optimized settings on data samples of varying sizes from our main corpus and four additional low-size datasets (Section~\ref{sec:eamt-icon-additional-corpora}).
+    
+\end{enumerate}
+
+
+% ====================================================
+\section{Data and Systems}
+\label{sec:eamt-icon-data-system}
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{llrrrr}
+\hline
+\rowcolor{white}
+\textbf{Dataset} & \textbf{Src-tgt} & \textbf{Train} & \textbf{Words (tgt)} & \textbf{Dev} & \textbf{Test} \\
+\hline
+\rule{0pt}{2ex}WMT20 Low-res & HSB-DE & 60k & 823k & 2000 & 2000\\
+\rule{0pt}{2ex}= & = & 40k & 550k & = & =\\
+= & = & 20k & 273k & = & =\\
+\rule{0pt}{2ex}NewsComm.\ v13 & DE-EN & 120k & 3M & 1500 & 1500\\
+TED Talks & SK-EN & 61k & 1.3M & 2271 & 2445\\
+= & SL-EN & 19k & 443k & 1068 & 1251\\
+= & GL-EN & 10k & 214k & 682 & 1007\\
+\hline
+\end{tabular}
+\caption[Numbers of lines of the original corpora used in our experiments.]{Numbers of lines of the original corpora used in our experiments.  Sections~\ref{sec:eamt-icon-batch-sizes}-\ref{sec:eamt-icon-reg-mix} use only the first dataset.  We do not use monolingual or back-translated data, and train our tokenizers using only each parallel corpus.}
+\label{tab:eamt-icon-data}
+\end{table}
+
+We train our NMT systems with the Upper Sorbian (HSB) to German (DE) training data of the WMT 2020 Low-Resource Translation Task \citep{fraser-2020-findings}. 
+We also use the HSB-DE development and test sets provided by the WMT 2020 and 2021 Low-Resource Translation Tasks \citep{fraser-2020-findings,fraser-2021-findings}, each consisting of 2k sentences. As length-based filtering does not show significant differences, we do not filter our data.
+Additionally, in Section~\ref{sec:eamt-icon-additional-corpora}, we train systems for translation from Galician (GL), Slovenian (SL), and Slovak (SK) into English (EN), using tokenized and cleaned transcriptions of TED Talks, with the provided dev and test sets \citep{qi-etal-2018-pre}.\footnote{\url{https://github.com/neulab/word-embeddings-for-nmt}}
+Finally, we train a larger German to English system using 120k lines from News Commentary v13 \citep{bojar-etal-2018-findings}, and sample 1,500 lines each for development and testing.  Table~\ref{tab:eamt-icon-data} presents these resources.
+
+Tokenization into subwords is done with a Unigram LM model \citep{Kudo2018-xx} from SentencePiece.\footnote{\url{https://github.com/google/sentencepiece}} For each language pair we build a shared vocabulary of 10k subwords (based on preliminary tests) using only the parallel corpus, with character coverage of 0.98, \textit{nbest} of 1 and \textit{alpha} of 0.
+
+We use the Transformer-Base architecture \citep{vaswani2017_attention} implemented in OpenNMT-py \citep{klein-etal-2017-opennmt,klein-etal-2020-opennmt}.\footnote{We make public our configuration files at \url{https://github.com/AlexRAtrio/reg-factors}.}
+Our default setting of hyper-parameters is the one recommended by OpenNMT-py\footnote{\url{https://opennmt.net/OpenNMT-py/FAQ.html\#how-do-i-use-the-transformer-model}} which is close to the original Transformer \citep{vaswani2017_attention}.  For Adam, $\beta_1 = 0.9,\ \beta_2 = 0.998$ and $\epsilon = 10^{-8}$. The regularization factors appear with relatively low strengths in this setting, as is usual when large datasets are available. The setting includes the `noam' learning rate schedule with a scaling factor of 2, warmup steps of 8000, dropout rate of 0.1, batch size of 4096, and no gradient clipping.
+
+We train our models for a maximum of 100 hours, although they generally converge earlier.  When comparing batch sizes in Section~\ref{sec:eamt-icon-batch-sizes}, it could be argued that epochs might provide a fairer comparison, but we measure real clock time as the most relevant measure for practitioners. 
+
+A batch consists of lines (tokenized sentences) that are translated one by one, with a fixed maximum length of 512 tokens for Transformer-Base.  Lines are padded if shorter, and filtered out if longer. 
+Following common practice, sentences are sorted by their length in tokens to avoid unnecessary padding.
+We train all models on two GPUs with 11 GB of memory each (GeForce RTX 1080Ti).  Each device processes several batches, depending on the batch size, which are afterwards accumulated and used to update the model. The \textit{effective batch size} and the $\mathtt{batch\_size}$ parameter of OpenNMT-py are two different values: the former is $G \times A \times \mathtt{batch\_size}$, where $G$ is the number of GPUs and $A$ the number of accumulated batches, here equal to two.\footnote{\url{https://forum.opennmt.net/t/epochs-determination/3119}} Throughout the chapter, we report the $\mathtt{batch\_size}$ parameter, but the effective batch size is in fact four times larger.
+
+Based on preliminary tests, we generate translations with a beam size of seven, with consecutive ensembles of four checkpoints.  For each model we report the highest BLEU score \citep{papineni-etal-2002-bleu} calculated with SacreBLEU \citep{post-2018-call} on detokenized text\footnote{\url{https://github.com/mjpost/sacrebleu}
+with the signature nrefs:1$|$bs:1000$|$seed:12345$|$case:mixed$|$eff:no $|$tok:13a$|$smooth:exp$|$version:2.0.0.} as well as the chrF score \citep{popovic-2015-chrf}. We test the statistical significance of differences in scores at the 95\% confidence level using paired bootstrap resampling from SacreBLEU.
+
+% ====================================================
+\section{Batch Size}
+\label{sec:eamt-icon-batch-sizes}
+
+In this section we train models with batch sizes ranging from 500 to 10,000, with all other hyper-parameters set to default. Models with batch sizes of 100 and 250 were also trained, but did not converge.  The largest tested batch size is the largest value supported by our GPUs.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{c|cc|cc|cc}
+\toprule
+    \textbf{Batch size} & \multicolumn{2}{c|}{\textbf{train}} & \multicolumn{2}{c|}{\textbf{dev}} & \multicolumn{2}{c}{\textbf{test}} \\
+     & Xent & Acc. & BLEU & chrF & BLEU & chrF \\
+\hline
+\rule{0pt}{2ex}0.5k & 0.02 & 99.93 & \textcolor{orange!80}{50.54*} & 73.35 & \textcolor{darkgreen!80}{43.95\textasciicircum} & 69.25 \\
+1k & 0.01 & 99.94 & \textbf{52.02} & \textbf{74.63} & \textcolor{darkgreen!80}{\textbf{44.40}\textasciicircum} & \textbf{70.02} \\
+3k & 0.01 & 99.96 & \textcolor{orange!80}{50.16*} & 73.38 & \textcolor{darkgreen!80}{43.91\textasciicircum} & 69.16 \\
+6k & 0.01 & 99.97 & \textcolor{turquoise!80}{49.66+} & 73.09 & \textcolor{blue!80}{42.55$-$} & 68.85 \\
+9k & 0.01 & 99.96 & \textcolor{turquoise!80}{49.42+} & 73.10 & \textcolor{blue!80}{42.22$-$} & 68.40 \\
+10k & 0.01 & 99.97 & 48.46 & 72.49 & \textcolor{blue!80}{42.19$-$} & 68.38 \\
+\hline
+\end{tabular}
+\caption[HSB-DE scores with various batch sizes]{HSB-DE scores with various batch sizes, all other settings being default ones. Values with the same color or symbol are \emph{not} significantly different.  The highest scores are in bold.}
+\label{tab:eamt-icon-batch-size}
+\end{table} % ARA: statistical significance dev: 0.5=3, 3=6, 6=9. SS test: 1=0.5=3, 6=9=10
+
+The BLEU and chrF scores in Table~\ref{tab:eamt-icon-batch-size} show that lowering the batch size improves quality of NMT, likely due to the regularizing effect of a less accurate gradient, according to our theoretical perspective. 
+In particular, we observe improved results with a batch size smaller than 3,000 (+1.71 BLEU) and an optimal size around 1,000 (+2.21), with scores gradually decreasing as batch size increases.  These results are in line with previous observations \citep{sennrich-zhang-2019-revisiting,atrio-popescu-belis-icon2021}. 
+
+There is no clear correlation between the training accuracy or cross-entropy loss and the generalization capacity, i.e.\ the scores on the development and test sets.  The lower scores of models trained with larger batch sizes are likely not due to overfitting, because the \emph{testing} curves of these models do not show any decrease late in the training. This further supports the claim that better generalization abilities are due to flat minima \citep[Section~2.1]{keskar2016}.
+
+\begin{figure}[ht]
+\centering 
+% \includegraphics[width=0.99\columnwidth]{images/icon-eamt/bs_throughput_with_epochs.png}
+\includegraphics[scale=0.15]{images/icon-eamt/bs_throughput_with_epochs.png}
+\caption[Throughput and speed for the tested batch sizes]{Throughput (subwords/second, in blue) and speed (epochs/hour, in green) for the tested batch sizes.}
+\label{fig:eamt-icon-batch-size-speed} 
+\end{figure}
+
+Our results are competitive with the submitted systems from the WMT20 shared task on low-resource NMT for HSB-DE \citep{fraser-2020-findings}, which used the same parallel data.\footnote{Some of these systems used in fact larger monolingual HSB, DE and/or CS datasets for training their tokenizers, while we only used 60k lines of parallel HSB-DE text.} The baseline BLEU scores of \citet{knowles-etal-2020-nrc-systems}, \citet{libovicky-etal-2020-lmu} and \citet{kvapilikova-etal-2020-cuni} were respectively 44.1, 43.4, and 38.7 on the test set. 
+
+Regularization through smaller batch sizes thus provides visible improvements with respect to the default setting.  Larger batch sizes, however, exploit more fully the memory of the GPUs, which enables higher throughput in terms of subwords processed per second, as illustrated in Figure~\ref{fig:eamt-icon-batch-size-speed}, although this does not increase linearly: instead, we observe diminishing returns as batch size increases.  Still, while a batch size of 10k has the lowest BLEU scores, it nearly doubles the throughput with respect to the highest-scoring batch size~(1k). 
+Due to differences in hardware and software, these values are difficult to compare to other studies, but the trends are similar to those observed by \citet[Section~4.1]{Popel_2018_tips}.
+
+If the regularization attained with lower batch sizes can also be obtained by using other regularization factors, this would allow the use of larger batch sizes for a more efficient training. Therefore, in the next sections, we will compare a large batch size~(10k) and the optimal, regularized one~(1k), and verify that none of the other regularization factors that will be optimized have an impact on speed.
+
+% ====================================================
+\section{Learning Rate}
+\label{sec:eamt-icon-learning-rate}
+
+Previous studies by \citet{smith2018dont} and \citet{smith2018bayesian} have shown that the regularization effects of the batch size and of the learning rate may be comparable. In this section, we study the role of varying schedules of the learning rate~(\ref{subsec:eamt-icon-lr-optim}) and the effect of resetting the schedule in mid-training, i.e.\ suddenly increasing the learning rate before another decrease~(\ref{subsec:eamt-icon-lr-reset}). 
+
+\subsection{Regularization through Learning Rate}
+\label{subsec:eamt-icon-lr-optim}
+
+Since all our models have the same dimension of embeddings ($d_{model}$ in Eq.~\ref{eq:eamt-icon-lr} above), the only variables influencing the learning rate in the `noam' schedule are the number of warmup steps and the scaling factor \citep[Eq.~3]{vaswani2017_attention}.  We test two different values for the former: 8k (default) and 16k.  For the latter, we test even values from 2 (default) to 14.  Figure~\ref{fig:eamt-icon-lr-schedule} displays some tested schedules, including our default one (8k, 2) and the `noam' original one (4k,~1).
+
+\begin{figure}[ht]
+\centering 
+\includegraphics[scale=0.15]{images/icon-eamt/lr_schedule.png}
+\caption[`Noam' learning rate schedules]{`Noam' learning rate schedules with different scaling factors (\emph{sf}) and numbers of warmup steps (\emph{w}).}
+\label{fig:eamt-icon-lr-schedule} 
+\end{figure}
+
+\begin{figure}[ht]
+\centering 
+\includegraphics[scale=0.15]{images/icon-eamt/lr_results.png}
+\caption[BLEU scores on the test set for 10k and 1k batch sizes]{BLEU scores on the test set for 10k and 1k batch sizes, 8k and 16k warmup steps, and varying scaling factors (x-axis). The y-axis is cut-off at 41 BLEU to zoom on the extremes of the curves.}
+\label{fig:eamt-icon-lr-results} 
+\end{figure}
+
+The results in Table~\ref{tab:eamt-icon-lr} show that both batch sizes reach similar maximal scores (46.20 and 46.29), although with different scaling factors: 6 for a batch size of 1k vs.\ 10 for a batch size of 10k.  The improvement is 1.8 BLEU points for a batch size of 1k, and 4.1 for 10k.  As a batch size of 1k is already a strong regularization factor, a smaller value of the learning rate (hence less regularization through this factor) is sufficient, compared to the case of a larger batch size.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{cc|ccccccc}
+    \hline
+    \rule{0pt}{2ex}\textbf{Batch} & \textbf{Warmup} & \multicolumn{7}{c}{\textbf{Scaling factor}} \\
+    \textbf{size} & & 2 & 4 & 6 & 8 & 10 & 12 & 14 \\
+    \hline
+    % 1k
+    \rule{0pt}{2ex}1k & 8k & 44.40 & \textbf{45.42} & 38.90 & 0.65 & 0.18 & 0.05 & 0.60 \\
+    & 16k & 43.96 & 45.74 & \textcolor{orange!80}{\textbf{46.20}*} & \textcolor{orange!80}{46.07*} & \textcolor{orange!80}{45.79*} & \textcolor{orange!80}{45.24*} & 42.24 \\
+    \hline
+    % 10k
+    \rule{0pt}{2ex}10k & 8k & 42.19 & 44.59 & \textcolor{blue!80}{45.27$\star$} & \textcolor{darkgreen!80}{\textbf{45.93}$-$} & \textcolor{darkgreen!80}{45.87$-$} & \textcolor{blue!80}{45.34$\star$} & \textcolor{blue!80}{45.31$\star$} \\
+    & 16k & 41.70 & 44.36 & \textcolor{turquoise!80}{45.32+} & \textcolor{fuchsia!80}{45.89\textasciicircum} & \textcolor{fuchsia!80}{\textbf{46.29}\textasciicircum} & \textcolor{turquoise!80}{45.69+} & \textcolor{turquoise!80}{45.69+} \\
+    \hline
+\end{tabular}
+\caption[HSB-DE scores with various learning schedules]{BLEU scores on the HSB-DE test set for batch sizes of 1k and 10k and various learning schedules. We denote scores that are \emph{not} significantly different row-wise with the same color or symbol.} % ARA: ss: bs=1k & w=8 (all diff); bs=1k & w=16 (6=8,10,12); bs=10k & w=8 (6=12,14; 8=10); bs=10k & w=16 (6=12,14; 8=10,12,14).
+\label{tab:eamt-icon-lr}
+\end{table}
+
+The models trained with the larger batch size (10k) are more stable when learning rates increase (larger scaling factors) likely due to more accurate estimates of the gradients (compare lines 1 vs.\ 3, and 2 vs.\ 4).
+Similarly, these models have a higher maximal learning rate beyond which they diverge (compare in Table~\ref{tab:eamt-icon-lr} the large difference between lines 1 and 2 with the small difference between lines 3 and 4).
+This shows the importance of increasing the number of warmup steps as the scaling factor increases, to avoid reaching high maxima of the learning rate (the peaks visible on the schedules in Figure~\ref{fig:eamt-icon-lr-schedule}).  Moreover, the regularization provided by other factors (in this case, batch size) needs to be taken into account when increasing the amount of regularization from the learning rate.  Finally, as long as the maximal learning rate remains below the values that make a model diverge, the BLEU scores do not change significantly when the scaling factor increases above a certain value, as also observed by \citet[4.6, Fig.~7]{Popel_2018_tips}.
+
+% - - - - - - - - - - - - - - - - - - - - - - -
+\subsection{Resetting the Learning Rate during Training}
+\label{subsec:eamt-icon-lr-reset}
+
+From the perspective of the loss landscape, we hypothesize that introducing more noise into the gradient when the scores have already leveled-off, namely by resetting the learning rate schedule, should increase the probability for the weights to escape the sharp minima basins and avoid falling back into them, which should improve the generalization abilities of the trained model. Since a model trained with a smaller batch size has a higher chance, during the first part of training, to fall into flat minima due to an increased gradient noise \citep{smith2018dont}, we expect the larger batch sizes to benefit more from this strategy than the smaller ones.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{ll|ccc}
+\hline
+     \rule{0pt}{2ex}& & \multicolumn{3}{c}{\textbf{Hours}} \\
+     & & {50} & \multicolumn{1}{c}{{100}} & \multicolumn{1}{c}{{100}} \\
+    \textbf{Batch size} & & & no lr reset & reset lr\\\hline
+\rule{0pt}{2ex}1k & \normalsize{BLEU} & 44.25 & 44.40 & \textbf{45.85} \\
+& \normalsize{chrF} & \normalsize{69.78} & \normalsize{70.02} & \normalsize{70.84} \\
+& \normalsize{Train. Acc.} & \normalsize{99.93} & \normalsize{99.94} & \normalsize{99.84} \\
+& \normalsize{Xent} & \normalsize{0.02} & \normalsize{0.01} & \normalsize{0.02} \\
+\hdashline
+\rule{0pt}{2ex}& \textbf{$\Delta$} &  & \textit{+0.15} & \textit{\textbf{+1.60}} \\
+\hline
+\rule{0pt}{2ex}10k & \footnotesize{BLEU} & 41.60 & 42.19 & \textbf{45.25} \\
+& \normalsize{chrF} & \normalsize{68.03} & \normalsize{68.38} & \normalsize{70.57} \\
+& \normalsize{Train. Acc.} & \normalsize{99.94} & \normalsize{99.97} & \normalsize{99.92} \\
+& \normalsize{Xent} & \normalsize{0.01} & \normalsize{0.01} & \normalsize{0.01} \\
+\hdashline
+\rule{0pt}{2ex}& \textbf{$\Delta$} &  & \textit{+0.59} & \textit{\textbf{+3.65}} \\
+\hline
+\end{tabular}
+\caption[HSB-DE scores when resetting learning rate]{BLEU and chrF scores on the HSB-DE test set, training accuracy and cross-entropy on the training set, and change of BLEU scores when continuing training until 100 hours vs.\ resetting the learning rate at 50h.}
+\label{tab:eamt-icon-reset-lr}
+\end{table}
+
+In Table~\ref{tab:eamt-icon-reset-lr} we provide the scores after training for 50 hours (half of their training time); the scores after 100 hours when continuing to train from the 50-hour checkpoint; and the final score after training for 50 hours with a schedule reset at the 50-hour checkpoint.
+The results corroborate our hypothesis: both batch sizes benefit significantly from the strategy of resetting the learning rate, and the large batch size more than the smaller one ((+3.65 vs.\ +1.6 BLEU points).  As both models reached their highest BLEU scores before 25 hours, the difference is likely not due to that fact that the first model trained with a larger batch size 
+saw more times the training data thanks to its higher throughput.
+Furthermore, after increasing the learning rate mid-training, both the loss and training accuracy worsen or remain stable, while BLEU scores improve, likely due to reaching flatter basins, not lower minima.
+
+% ====================================================
+\section{Dropout Rate}
+\label{sec:eamt-icon-dropout}
+
+The dropout of a certain proportion of neurons during training is another frequent source of regularization.  As this amounts to removing certain terms from the summation of gradients, its role can also be considered from the perspective of flat vs.\ sharp minimizers. 
+
+\begin{figure}[ht]
+\centering 
+\includegraphics[scale=0.15]{images/icon-eamt/dropout.png}
+\caption[HSB-DE scores with various dropout rates]{Scores on the test set for batch sizes of 10k and 1k. Dropout rates of 0.8 and 0.9 are not shown due to small scores, but they continue the trend.}
+\label{fig:eamt-icon-dropout-results} 
+\end{figure}
+
+\begin{table}[ht] % ARA: Dropout 0.9 (1k=2.03 & 10k=6.03).
+\centering
+\begin{tabular}{c|cccccccc}
+\hline
+% \rule{0pt}{2ex}
+\textbf{Batch} & \multicolumn{8}{c}{\textbf{Dropout}} \\
+\textbf{size} & 0.1 & 0.2 & 0.3 & 0.4 & 0.5 & 0.6 & 0.7 & 0.8 \\
+\hline
+\rule{0pt}{2ex}1k & \textcolor{blue!80}{44.40*} & \textcolor{darkgreen!80}{45.35+} & \textcolor{darkgreen!80}{\textbf{45.39}+} & \textcolor{blue!80}{44.87*} & \textcolor{blue!80}{44.54*} & 42.58 & 37.69 & 19.83 \\
+\rule{0pt}{2ex}10k & 42.19 & 43.76 & 44.74 & \textcolor{orange!80}{\textbf{45.40}\textasciicircum} & \textcolor{orange!80}{45.39\textasciicircum} & \textcolor{orange!80}{45.26\textasciicircum} & 42.91 & 35.52 \\
+\hline
+\end{tabular}
+\caption[HSB-DE scores with various dropout rates]{Dropout scores on the HSB-DE test set for 1k and 10k batch sizes. We denote row-wise lack of significant differences with the same color or symbol. Dropout rates of 0.9 have considerably lower scores.}
+\label{tab:eamt-icon-dropout}
+\end{table} % ARA: statistical significance dev: ?? . SS test: 10k (4=5=6), 1k (1=4=5, 2=3)
+
+BLEU scores in Table~\ref{tab:eamt-icon-dropout} show that the model trained with a larger batch size -- hence subject to less regularization -- requires a more aggressive dropout of around 0.4--0.6 in order to reach its highest scores, with respect to a model trained with a smaller batch size, which reaches its highest score for 0.2--0.3.  
+This is consistent with our previous findings from Section~\ref{subsec:eamt-icon-lr-optim} and Table~\ref{tab:eamt-icon-lr}, which also showed that the model subject to less regularization from a factor (larger batch size) required more regularization from another factor in order to reach its highest scores.
+
+% ====================================================
+\section{Gradient Clipping}
+\label{sec:eamt-icon-gradient-clipping}
+
+Finally, we experiment with our fourth regularization factor: gradient clipping. Since it directly involves constraining the norm of the gradient, the perspective based on flat vs.\ sharp basins in the loss landscape also holds for it.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{cc|rrrrr}
+\hline
+\rule{0pt}{2ex}\textbf{Batch size} & \textbf{Dropout} & \multicolumn{5}{c}{\textbf{Gradient Clipping}} \\
+ & & None & 20 & 10 & 5 & 2.5 \\
+\hline
+\rule{0pt}{2ex}1k & 0.1 & 44.40 & 44.75 & \textbf{44.92} & 44.74 & 44.54 \\
+% \hline
+\rule{0pt}{2ex}10k & 0.1 & 42.19 & \textbf{42.41} & 42.01 & 42.30 & 42.20 \\
+\hdashline
+\rule{0pt}{2ex}10k & 0.2 & 43.76 & 44.15 & \textbf{44.34} & 43.98 & 43.85 \\
+& 0.3 & 44.74 & \textbf{45.36} & 44.72 & 44.75 & 44.99 \\
+& 0.4 & 45.40 & \textbf{45.56} & 45.30 & 45.45 & 45.48 \\
+\toprule
+& \textbf{Scaling} & & & & & \\
+& \textbf{factor} & & & & & \\
+\hline
+\rule{0pt}{2ex}10k & 2 & 42.19 & \textbf{42.41} & 42.01 & 42.30 & 42.20 \\
+\hdashline
+\rule{0pt}{2ex}10k & 6 & 45.27 & \textbf{45.61} & 45.24 & 45.29 & 45.32 \\
+& 10 & \textbf{45.87} & 45.45 & 45.77 & 45.55 & 45.35 \\
+\hline
+\end{tabular}
+\caption[HSB-DE scores with gradient clipping]{BLEU scores on the HSB-DE test set for batch sizes of 10k and 1k on the test set, with a dropout rate of 0.1 (default), for several upper limits of the gradients.  Scaling factor rows have default warmup steps of 8k.}
+\label{tab:eamt-icon-clipping}
+\end{table} % ARA: statistical significance: dropout 0.1 each batch size row equal. For dropout 0.2: 10!=None, all other combinations are equal (the best score is significantly different from the worst, and that's all). For dropout 0.3: 20!=10 & None, all combinations equal (the best one is s.d. from the lowest two). For dropout 0.4 all equal.
+
+As in the previous sections, we compare models trained with batch sizes of 1k and 10k, but observe no statistically significant differences between them when using default values for other hyper-parameters, with BLEU scores shown in Table~\ref{tab:eamt-icon-clipping} -- although values of 10 or 20 are always among the best.
+This is likely because default settings do not feature enough regularization (i.e., they do not increase enough the gradient's norm) for the gradients to be affected by clipping.
+For this reason, we perform additional experiments with a batch size of 10k (due to its advantage for speed) with more regularizing dropout values of 0.2, 0.3, and 0.4, and scaling factor of 6 and 10. Regarding the models with increasing dropout rate, we only observe a statistically significant difference between the best and worst results (for dropout of 0.2), the best and two worst results (for 0.3), and no differences at all (for 0.4).
+Regarding the models with increasing scaling factor, there is no row-wise statistically significant difference. We conclude that gradient clipping only marginally affects training in these settings.
+
+
+% ====================================================
+\section{Combining Regularization Factors}
+\label{sec:eamt-icon-reg-mix}
+
+We will now show that a combination of regularization factors can produce higher scores than individual factors used separately, and that the maximal scores are stable when varying the strengths of regularizers around their optimal values.
+The batch size is fixed at 10k, since this enables a higher training speed than 1k with similar best scores, provided that other regularization factors are used, as shown in Tables~\ref{tab:eamt-icon-lr}, \ref{tab:eamt-icon-reset-lr} and~\ref{tab:eamt-icon-dropout}. 
+
+The number of warmup steps is fixed at 16k since we showed in Section~\ref{subsec:eamt-icon-lr-optim} that this parameter mainly limits the peaks of the learning rate and thus prevents models from diverging early in the training.  Our search space for the other regularization factors is shown in Table~\ref{tab:eamt-icon-mixing}.
+
+\begin{table}[ht]
+\centering
+% \begin{tabular}{l>{\scriptsize}c|c>{\scriptsize}cc>{\scriptsize}cc}
+\begin{tabular}{lc|ccccc}
+\hline
+\rule{0pt}{2ex}\textbf{Factor} & \normalsize{\textbf{Value}} & \textbf{Xent} & \normalsize{\textbf{Tr. acc.}} & \textbf{BLEU} & \normalsize{\textbf{chrF}} & ~~~\textbf{$\Delta$} \\
+\hline
+\rule{0pt}{2ex}Defaults & - & 0.01 & 99.97 & {42.19} & 68.38 & - \\ % removed \textcolor{blue!80} from 42.19
+\hline
+\rule{0pt}{2ex}Batch size & 1k & 0.02 & 99.94 & 44.40 & 70.02 & +2.21 \\ 
+Scaling factor & 10 & 0.01 & 99.94 & 45.93 & 70.74 & +3.74 \\
+S.f.\ + warmup steps & 10 + 16k & 0.01 & 99.94 & 46.29 & 71.22 & +4.10 \\
+Learning rate reset & 50\% & 0.01 & 99.92 & 45.25 & 70.57 & +3.06 \\
+Dropout & 0.4 & 0.07 & 99.46 & 45.40 & 71.00 & +3.21 \\
+Clipping & 10 & 0.01 & 99.96 & {42.41} & 68.43 & +0.22 \\ % removed \textcolor{blue!80} from 42.41
+\hline
+\rule{0pt}{2ex}\textbf{Combination} & Table~\ref{tab:eamt-icon-mixing} & 0.03 & 99.78 & {\textbf{47.11}} & \textbf{71.88}& \textbf{+4.92} \\ %removed \textcolor{darkgreen!80} from 47.11
+~~ + l.r.\ reset & - & 0.06 & 99.30 & {\textbf{47.20}} & \textbf{71.80}& \textbf{+5.01}\\ %removed \textcolor{darkgreen!80} from 47.20
+\hline
+\end{tabular}
+\caption[HSB-DE scores with various regularization factors]{HSB-DE scores on the test set when the regularization factors are used either independently (lines 2--6) or in combination (line 7), in the latter case with the optimal values from Table~\ref{tab:eamt-icon-mixing}.  The last column shows increases in BLEU scores over the default settings.}
+\label{tab:eamt-icon-all-factors-score}
+\end{table}
+
+We present in Table~\ref{tab:eamt-icon-all-factors-score} the highest scores achieved using individual regularization factors, along with those from the default setup (first line) and from the combination of factors (last two lines).  Regularization factors are already present in the default setup, but at low strengths.  
+
+The comparison of scores in Table~\ref{tab:eamt-icon-all-factors-score} shows that each factor used independently allows the model to outperform the default setting by 2--4 BLEU points.  However, the use of a combination of factors achieves the highest score of 47.20 BLEU points (+ 5.01), which is significantly above all others.
+In the case of resetting the learning rate, although this has a visible effect when used with default parameters, its effect is much smaller when used jointly with other regularization factors, likely because a flat basin is found before the reset.
+Moreover, the combination of factors results in a higher loss and a lower accuracy on the train set than the default setup or factors used individually, which supports our interpretation of the improvement based on flatter minima.
+
+\begin{table}[ht] 
+\centering
+\begin{tabular}{ll|rrrr}
+\hline
+\rule{0pt}{2ex}\textbf{Gradient} & \textbf{Scaling} & \multicolumn{4}{c}{\textbf{Dropout}} \\
+ \textbf{clipping} & \textbf{factor} & 0.1 & 0.3 & 0.5 & 0.7 \\
+\hline
+\rule{0pt}{2ex}None & 2 & 42.19 & 44.74 & 45.39 & 42.91 \\
+& 6 & 45.32 & 46.70 & 46.22 & 43.66 \\
+& 10 & 46.29 & 47.06 & 46.93 & 43.18 \\
+& 14 & 45.69 & 46.84 & 47.07 & 43.61 \\
+& 18 & 45.26 & 46.89 & 46.67 & 43.19 \\
+\hline
+\rule{0pt}{2ex}5 & 2 & 41.39 & 44.47 & 45.05 & 43.48 \\
+& 6 & 45.20 & 46.62 & 46.70 & 43.88 \\
+& 10 & 45.65 & \textbf{47.11} & 46.76 & 44.04 \\
+& 14 & 45.57 & \textbf{47.11} & 47.06 & 43.63 \\
+& 18 & 44.72 & 46.59 & 47.02 & 42.72 \\
+\hline
+\end{tabular}
+\caption[Grid search of final HSB-DE scores]{HSB-DE BLEU scores for a combination of the scaling factor, gradient clipping, and dropout rate, for a batch size of 10k and 16k warmup steps. The highest scores are in bold.}
+\label{tab:eamt-icon-mixing}
+\end{table} % ARA: stat signif per quadrant (best vs all): norm 5: sf10 diff from (dr3sf6, dr3sf18, dr7), sf14 diff from (dr3sf18, dr 7). norm 0: ?
+
+Table~\ref{tab:eamt-icon-mixing} shows that the best scores reached with increased regularization are quite stable when varying the intensity of the factors.  The optimal region of the scaling factor is around 10, with a relatively flat neighborhood, similar to the case when it was optimized individually (Section~\ref{sec:eamt-icon-learning-rate}). Optimal dropout rates are now around 0.3--0.5, compared to 0.4--0.6 when used individually (Section~\ref{sec:eamt-icon-dropout}).  Finally, gradient clipping has only a marginal effect in combination with other factors, presumably because it cannot help to increase the gradients.
+
+% ====================================================
+\section{Testing on Additional Corpora} 
+\label{sec:eamt-icon-additional-corpora}
+
+In this section, we confirm our claims using additional low-resource datasets.  We consider two smaller samples with 40k and 20k lines from the HSB-DE corpus, as well as parallel datasets for Galician, German, Slovak and Slovenian (see Section~\ref{sec:eamt-icon-data-system}).  We do not optimize regularization factors on each dataset, but only use the optimal hyper-parameters found above on HSB-DE with 60k lines.  
+
+\begin{table}[ht]
+\centering
+% \scriptsize
+\normalsize
+% \begin{tabular}{lr|c>{\scriptsize}cc>{\scriptsize}c|c>{\scriptsize}c>{\bfseries}c>{\scriptsize}c|>{\bfseries}c}
+\begin{tabular}{lr|cccc|cc>{\bfseries}cc|>{\bfseries}c}
+% \begin{tabular}{AA|cccc|cc>{\bfseries}cc|>{\bfseries}c}
+\hline
+\rule{0pt}{2ex}\textbf{Corpus} & \textbf{Lines} & \multicolumn{4}{c}{\textbf{Default}} & \multicolumn{4}{c}{\textbf{Optimized}} & $\Delta$\\
+& & Xent & \normalsize{Tr. Acc.} & BLEU & \normalsize{chrF} & Xent & \normalsize{Tr. Acc.} & \normalfont{BLEU} & \normalsize{chrF} & \normalfont{BLEU}\\
+\hline
+\rule{0pt}{2ex}\emph{HSB-DE} & \emph{60k} & \emph{0.01} & \emph{99.97} & \emph{42.19} & \emph{68.38} & \emph{0.06} & \emph{99.30} & \emph{47.20} & \emph{71.80} & \emph{+5.01} \\ % \emph{+11.87} \\ % +5.01
+HSB-DE & 40k & 0.01 & 99.98 & 32.38 & 60.68 & 0.03 & 99.80 & 37.63 & 65.12 & +5.25 \\ % +16.21 \\ % +5.25
+HSB-DE & 20k & 0.01 & 99.98 & 22.93 & 51.42 & 0.02 & 99.93 & 27.84 & 56.27 & +4.91 \\ % +21.41 \\ % +4.91
+\hdashline
+\rule{0pt}{2ex}DE-EN & 120k & 0.10 & 98.20 & 29.94 & 56.81 & 0.60 & 84.71 & 35.77 & 61.44 & +5.83 \\ % +19.47 \\ % +5.83
+SK-EN & 61k & 0.02 & 99.89 & 25.61 & 46.42 & 0.40 & 89.29 & 29.71 & 49.67 & +4.01 \\ % +16.01 \\ % +4.01
+SL-EN & 19k & 0.01 & 99.93 & 15.53 & 34.99 & 0.09 & 98.89 & 18.43 & 37.75 & +2.90 \\ % +18.67 \\ % +2.90
+GL-EN & 10k & 0.01 & 99.98 & 16.00 & 34.52 & 0.04 & 99.69 & 19.04 & 37.84 & +3.04 \\ % +19.00 \\ % 3.04
+\hline
+\end{tabular}
+\caption[BLEU scores on test sets of different corpora]{BLEU scores on test sets of different corpora and subsets of our main HSB-DE corpus (first line), comparing our default setup and our optimized setup as presented in Section~\ref{sec:eamt-icon-reg-mix}.}
+\label{tab:eamt-icon-add-corp}
+\end{table}
+
+Table~\ref{tab:eamt-icon-add-corp} demonstrates that these hyper-parameter values bring significant improvements of BLEU and chrF scores over the baseline for all datasets, including four new low-resource datasets (rows 4-7) and two sub-samples of the dataset used until now (rows 2 and 3). When comparing the latter, we find that as the amount of data decreases, the positive effects of our regularization parameters increase, with up to 21\% improvement in BLEU scores for the smallest subset. Furthermore, we also observe an increase in the loss over all datasets with the optimized setup, which shows that the reason why their less accurate gradients generalize better is not due to finding lower but rather flatter minima of loss.
+
+\citet{araabi-monz-2020-optimizing} report similar improvements with another optimization of the Transformer for the low-resource datasets GL-EN, SL-EN, and SK-EN, although their scores are not fully comparable with ours, since there are slight differences between their training data sizes and ours. In particular, their improvements are 13.1 to 22.3 for GL-EN, 9.1 to 15.5 for SL-EN, and 24.8 to 29.9 for SK-EN.
+
+% ====================================================
+\section{Conclusion}
+\label{sec:eamt-icon-conclusion}
+
+In this chapter, we presented a unified perspective on the role of four regularization factors in low-resource settings: batch size, learning schedule, gradient clipping and dropout rate.  The results support our claim that more regularization is beneficial in such settings, with respect to the default values that are recommended for high-resource settings.  We first substantiated the claim for each factor taken individually, and then showed that a combination of factors leads to improved scores and is robust when factors vary.  Finally, we showed that our findings generalize across different low-resource sizes and languages.  Overall, we interpreted the results from the perspective of the loss landscape, and argued that more regularization is beneficial because the noise it introduces in the estimation of gradients leads to finding flatter minima of the loss, which have better generalization abilities.
+
+% ====================================================
+% \section{Perspectives}
+% \label{sec:eamt-icon-future-work}
+
+% A natural progression of the study is to perform a measurement of a simulated weight space, to check whether our hypothesis of more regularized models settling in flatter regions is supported by these measurements. Additionally, the next steps in this research would be to propose a quantified unified treatment of \textit{regularization intensity}, so that we could try to learn whether there is some relation between the amount of regularization, the textual complexity of a dataset, and the size of the training data, that would allow us to narrow down the space of optimal regularization for an unseen dataset based on these measures without any model training.
+
+% ====================================================
+% \section{Acknowledgments}
+
+% We thank the Swiss National Science Foundation (DOMAT grant n.\ 175693, On-demand Knowledge for Document-level Machine Translation) and Armasuisse (FamilyMT project).  We especially thank Dr.\ Ljiljana Dolamic (Armasuisse) for her support in the FamilyMT project.  We are also grateful to the anonymous reviewers and to Giorgos Vernikos for their helpful suggestions. 

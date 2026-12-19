@@ -1,0 +1,114 @@
+###################################
+# Paths to change for every model #
+###################################
+save_data: models/simple_baseline/cs_de_run2_mftrans/cs_de_run2_mftrans
+save_model: models/simple_baseline/cs_de_run2_mftrans/cs_de_run2_mftrans
+log_file: models/simple_baseline/cs_de_run2_mftrans/train_log
+# dump_preds: models/simple_baseline/met_test/train_preds
+
+
+########################
+# Tokenizer and vocabs #
+########################
+src_subword_type: sentencepiece
+src_subword_model: $WORKSPACE/data/spm/dsb_cs_hsb_de_coverage1/dsb_cs_hsb_de_coverage1.model
+src_vocab: $WORKSPACE/data/spm/dsb_cs_hsb_de_coverage1/dsb_cs_hsb_de_coverage1.vocab.pseudo
+share_vocab: true
+src_words_min_frequency: 2
+tgt_words_min_frequency: 2
+# Number of candidates for SentencePiece sampling
+subword_nbest: 1
+# Smoothing parameter for SentencePiece sampling
+subword_alpha: 0.0
+# Filter length
+src_seq_length: 501
+tgt_seq_length: 501
+
+
+########
+# DATA #
+########
+# Prevent overwriting existing files in the folder
+overwrite: True
+# Corpus opts:
+data:
+    corpus_1:
+        path_src: $WORKSPACE/data/cleaned/train/hsb-de-dsb-cs/auxiliary/doc_raw.de_chunked_mf
+        path_tgt: $WORKSPACE/data/cleaned/train/hsb-de-dsb-cs/auxiliary/doc_raw.de_chunked
+        transforms: [sentencepiece, filtertoolong]
+        weight: 1
+    corpus_2:
+        path_src: $WORKSPACE/data/cleaned/train/hsb-de-dsb-cs/assembled/cs-de.cs
+        path_tgt: $WORKSPACE/data/cleaned/train/hsb-de-dsb-cs/assembled/cs-de.de
+        transforms: [sentencepiece, filtertoolong]
+        weight: 1
+    valid:
+        path_src: $WORKSPACE/data/raw/dev/cs_de/newstest2012.cs
+        path_tgt: $WORKSPACE/data/raw/dev/cs_de/newstest2012.de
+        transforms: [sentencepiece]
+        weight: 1
+
+#################################
+# Set number of GPUs & Batching #
+#################################
+world_size: 2
+gpu_ranks: [0,1]
+# Batching
+batch_type: tokens
+batch_size: 1000
+valid_batch_size: 1000
+max_generator_batches: 2
+accum_count: 4
+
+
+################
+# General opts #
+################
+save_checkpoint_steps: 1500
+train_steps: 150000 # careful if reset_optim, just the nb remaining!
+reset_optim: all
+train_from: models/simple_baseline/cs_de_4gpu_tlm/cs_de_4gpu_tlm_step_60000.pt
+
+
+###########
+# Logging #
+###########
+log_file_level: WARNING
+# valid_metrics: [BLEU] # adds [] to val_ppl and val_acc
+valid_steps: 1500 # when to get val_ppl, val_acc, and [valid_metrics]
+report_every: 1500 # tr_acc, tr_ppl, xent, lr, tok/s, sec
+
+# Train logging
+# dump_transforms: True
+# train_metrics: [BLEU] # has to be called with train_eval_steps
+# train_eval_steps: 10 # runs [train_metrics]
+# scoring_debug: True
+
+
+################
+# Optimization #
+################
+optim: adam
+learning_rate: 2.0
+adam_beta2: 0.998
+decay_method: noam
+warmup_steps: 8000
+label_smoothing: 0.1
+max_grad_norm: 0
+param_init: 0
+param_init_glorot: true
+normalization: tokens
+
+
+#########
+# Model #
+#########
+encoder_type: transformer
+decoder_type: transformer
+position_encoding: true
+layers: 6  # Same for enc/dec
+heads: 8
+rnn_size: 512
+word_vec_size: 512
+transformer_ff: 2048
+dropout: 0.1

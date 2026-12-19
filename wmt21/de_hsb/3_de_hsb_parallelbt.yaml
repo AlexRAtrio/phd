@@ -1,0 +1,90 @@
+## Where the samples will be written
+save_data: models/de_hsb_parallel
+## Where the vocab(s) will be written
+src_vocab: $WORKSPACE/data/from_gabriel/dsb_cs_hsb_de.sp.vocab.converted
+
+share_vocab: true
+
+src_words_min_frequency: 2
+tgt_words_min_frequency: 2
+
+# Subword
+src_subword_type: sentencepiece
+src_subword_model: $WORKSPACE/data/from_gabriel/dsb_cs_hsb_de.sp.model
+
+# Number of candidates for SentencePiece sampling
+subword_nbest: 1
+# Smoothing parameter for SentencePiece sampling
+subword_alpha: 0.0
+# Filter length
+src_seq_length: 501
+tgt_seq_length: 501
+
+# Prevent overwriting existing files in the folder
+overwrite: True
+
+# Corpus opts:
+data:
+    corpus_1:
+        path_src: $WORKSPACE/data/wmt21/assembled/train/hsb-de.de
+        path_tgt: $WORKSPACE/data/wmt21/assembled/train/hsb-de.hsb
+        transforms: [sentencepiece, filtertoolong]
+        weight: 1
+    corpus_2:
+        path_src: $WORKSPACE/data/wmt21/new_bt_data/cleaned/mono.hsb-de.de_r_cleaned
+        path_tgt: $WORKSPACE/data/wmt21/new_bt_data/cleaned/mono.hsb_cleaned
+        transforms: [sentencepiece, filtertoolong]
+        weight: 1
+    valid:
+        path_src: $WORKSPACE/data/wmt21/assembled/dev/devel.hsb-de.de
+        path_tgt: $WORKSPACE/data/wmt21/assembled/dev/devel.hsb-de.hsb
+        transforms: [sentencepiece]
+        weight: 1
+
+# Set number of GPUs
+world_size: 2
+gpu_ranks: [0,1]
+
+# General opts
+# Where to save the checkpoints
+save_model: models/de_hsb_parallel/de_hsb_parallel
+save_checkpoint_steps: 6000
+train_steps: 60000 # careful if reset_optim, just the nb remaining!
+valid_steps: 6000
+report_every: 6000
+reset_optim: all
+train_from: models/de_hsb_tlm/de_hsb_tlm_step_60000.pt
+
+# Batching
+batch_type: tokens
+batch_size: 1000
+valid_batch_size: 200
+max_generator_batches: 2
+
+# Optimization
+optim: adam
+learning_rate: 2.0
+adam_beta2: 0.998
+decay_method: noam
+accum_count: 2
+warmup_steps: 8000
+label_smoothing: 0.1
+max_grad_norm: 0
+param_init: 0
+param_init_glorot: true
+normalization: tokens
+
+# Model
+encoder_type: transformer
+decoder_type: transformer
+position_encoding: true
+layers: 6  # Same for enc/dec
+heads: 8
+rnn_size: 512
+word_vec_size: 512
+transformer_ff: 2048
+dropout: 0.1
+
+# Logs
+log_file: models/de_hsb_parallel/train_log
+log_file_level: WARNING

@@ -1,0 +1,21 @@
+name: unisub
+channels:
+  - defaults
+dependencies:
+  - python=3.9.12
+  - pytorch::pytorch==1.12.1
+  - cudatoolkit=10.2
+  - nltk
+  - pip
+  - nodejs
+  - numpy
+  - pandas
+  - sacremoses
+  - ipywidgets
+  - matplotlib
+  - pip:
+    - jupyter-resource-usage
+    - sacrebleu
+    - pyonmttok
+    - sentencepiece
+prefix: C:\ProgramData\Miniconda3\envs\unisub
