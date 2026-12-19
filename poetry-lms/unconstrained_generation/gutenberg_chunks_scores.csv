@@ -1,0 +1,2 @@
+name,len_lines,len_lines_tok,avg_sent_len,avg_sent_len_std,avg_word_len,avg_word_len_std,tokens,types,ttr,yule_i,avg_jaccard
+gutenberg_chunks,19200,6101,28.16,23.622354343024657,3.73,2.2431764493416404,171815,21654,0.13,74.28,0.78

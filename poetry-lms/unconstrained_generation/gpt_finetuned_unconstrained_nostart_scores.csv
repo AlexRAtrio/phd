@@ -1,0 +1,2 @@
+name,len_lines,len_lines_tok,avg_sent_len,avg_sent_len_std,avg_word_len,avg_word_len_std,tokens,types,ttr,yule_i,avg_jaccard
+gpt_finetuned_unconstrained_nostart,21975,8845,18.89,16.692524473256462,3.21,1.6952659421509606,167115,5412,0.03,60.26,0.66

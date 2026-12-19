@@ -18,6 +18,7 @@ All experiments use [OpenNMT-py](https://github.com/OpenNMT/OpenNMT-py) with Sen
 | [`wmt21/`](wmt21) | Configs for the WMT21 low-resource and unsupervised shared task systems (German, Upper Sorbian, Czech) | 2.1 |
 | [`multilingual-scheduling/`](multilingual-scheduling) | Fixed and self-paced language scheduling for many-to-one multilingual NMT: configs, weight-variation measurement, analysis, and the paper source | 2.2, 2.3 |
 | [`many-to-many/`](many-to-many) | Configs for the many-to-many multilingual experiments | 2.4 |
+| [`poetry-lms/`](poetry-lms) | Poetry generation with GPT-2: fine-tuning, rhyme tests, perplexity, LaTeCH 2023 analysis (runs with heig-iict-ida/crpo) | 3.1, 3.2 |
 | [`thesis/`](thesis) | LaTeX source of the thesis (EPFL template) | all |
 | [`common/`](common) | Shared helpers: tokenization, running commands, plotting | |
 

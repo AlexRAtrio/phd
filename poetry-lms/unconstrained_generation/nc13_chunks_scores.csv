@@ -1,0 +1,2 @@
+name,len_lines,len_lines_tok,avg_sent_len,avg_sent_len_std,avg_word_len,avg_word_len_std,tokens,types,ttr,yule_i,avg_jaccard
+nc13_chunks,6600,6426,25.8,12.821169611661269,4.62,3.0416887193462614,165789,16359,0.1,89.8,0.78
