@@ -13,8 +13,11 @@ All experiments use [OpenNMT-py](https://github.com/OpenNMT/OpenNMT-py) with Sen
 | [`batch-size/`](batch-size) | Small batch sizes for low-resource NMT: analysis notebooks and figures | 1.1 |
 | [`low-resource-mt/`](low-resource-mt) | The training pipeline (SentencePiece, OpenNMT-py training, checkpoint evaluation) and configs for the regularization and Czech-German experiments | 1.1, 2.1 |
 | [`loss-landscape/`](loss-landscape) | Weight interpolation between checkpoints, loss-landscape plots, and a minimal PyTorch Transformer | 1.2 |
+| [`reg-factors/`](reg-factors) | Configs for every model in the EAMT 2022 paper on regularization factors (batch size, learning rate, dropout, gradient clipping) | 1.1 |
+| [`simplified-pipeline/`](simplified-pipeline) | Configs for the LoResMT 2023 paper on a simplified training pipeline for low-resource and unsupervised MT | 2.1 |
 | [`wmt21/`](wmt21) | Configs for the WMT21 low-resource and unsupervised shared task systems (German, Upper Sorbian, Czech) | 2.1 |
 | [`multilingual-scheduling/`](multilingual-scheduling) | Fixed and self-paced language scheduling for many-to-one multilingual NMT: configs, weight-variation measurement, analysis, and the paper source | 2.2, 2.3 |
+| [`many-to-many/`](many-to-many) | Configs for the many-to-many multilingual experiments | 2.4 |
 | [`thesis/`](thesis) | LaTeX source of the thesis (EPFL template) | all |
 | [`common/`](common) | Shared helpers: tokenization, running commands, plotting | |
 
